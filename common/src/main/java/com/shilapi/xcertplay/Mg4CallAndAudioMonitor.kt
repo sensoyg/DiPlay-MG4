@@ -2,6 +2,7 @@ package com.shilapi.xcertplay
 
 import android.app.ActivityManager
 import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -12,7 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import com.evsuite.hardware.saic.SaicMediaPlayer
+import com.shilapi.xcertplay.vehicle.VehicleIntegration
 import java.util.concurrent.Executors
 
 /** Pure decision logic for returning to CarPlay on factory BT calls and recovering A2DP audio. */
@@ -217,7 +218,7 @@ internal class Mg4CallAndAudioMonitor(
     fun refreshBluetoothAudioNow() {
         worker.execute {
             val ok = runCatching {
-                SaicMediaPlayer.recoverBluetoothAudioAfterCall(
+                VehicleIntegration.recoverBluetoothAudioAfterCall(
                     context = appContext,
                     wasPlayingBeforeCall = true,
                     resetA2dpProfile = true,
@@ -236,7 +237,7 @@ internal class Mg4CallAndAudioMonitor(
             mode == AudioManager.MODE_IN_CALL ||
             mode == AudioManager.MODE_IN_COMMUNICATION
         val musicActive = audio?.isMusicActive == true ||
-            runCatching { SaicMediaPlayer.peekBluetoothPlayState(appContext) == true }.getOrDefault(false)
+            runCatching { VehicleIntegration.peekBluetoothPlayState(appContext) == true }.getOrDefault(false)
         val topPkg = topActivityPackage()
         val decision = logic.step(
             nowMs = SystemClock.elapsedRealtime(),
@@ -259,7 +260,7 @@ internal class Mg4CallAndAudioMonitor(
                     if (!running || !isSessionActive()) return@postDelayed
                     worker.execute {
                         val ok = runCatching {
-                            SaicMediaPlayer.recoverBluetoothAudioAfterCall(
+                            VehicleIntegration.recoverBluetoothAudioAfterCall(
                                 context = appContext,
                                 wasPlayingBeforeCall = wasPlaying,
                                 resetA2dpProfile = false,

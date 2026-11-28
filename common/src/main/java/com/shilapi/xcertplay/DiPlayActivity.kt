@@ -453,6 +453,18 @@ class DiPlayActivity : ComponentActivity() {
                 AirPlayPersistence.loadPostCallAudioRecoveryEnabled(this)) { enabled ->
                 AirPlayPersistence.savePostCallAudioRecoveryEnabled(this, enabled)
             }
+            card.addView(button(getString(R.string.refresh_bluetooth_audio), false) {
+                toast(getString(R.string.bluetooth_audio_refreshed))
+                Thread {
+                    runCatching {
+                        com.shilapi.xcertplay.vehicle.VehicleIntegration.recoverBluetoothAudioAfterCall(
+                            context = applicationContext,
+                            wasPlayingBeforeCall = true,
+                            resetA2dpProfile = true,
+                        )
+                    }
+                }.start()
+            }, matchButton(10, 56))
             if (android.os.Process.myUid() == android.os.Process.SYSTEM_UID &&
                 Mg4LauncherOverlaySupport.isDetectedSupported()
             ) {

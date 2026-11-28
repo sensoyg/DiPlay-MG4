@@ -1433,7 +1433,7 @@ class CarPlayHostActivity : ComponentActivity() {
                         getString(R.string.bluetooth_audio_refreshed),
                         Toast.LENGTH_SHORT,
                     ).show()
-                    closeSettingsMenu()
+                    cancelSettingsEdits()
                 }
             }
             content.addView(

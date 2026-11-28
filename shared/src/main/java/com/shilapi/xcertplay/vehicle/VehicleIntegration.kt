@@ -1,6 +1,7 @@
 package com.shilapi.xcertplay.vehicle
 
 import android.content.Context
+import com.evsuite.hardware.saic.SaicMediaPlayer
 import com.shilapi.xcertplay.hud.BydNavigationOutputs
 import com.shilapi.xcertplay.transport.VehicleSpeedSource
 import com.shilapi.xcertplay.transport.VehicleStatusProvider
@@ -41,4 +42,17 @@ object VehicleIntegration {
 
     fun parked(context: Context): Boolean? =
         if (isMg4(context)) Mg4Vehicle.parked(context) else BydNavigationOutputs.parked(context)
+
+    fun peekBluetoothPlayState(context: Context): Boolean? =
+        SaicMediaPlayer.peekBluetoothPlayState(context)
+
+    fun recoverBluetoothAudioAfterCall(
+        context: Context,
+        wasPlayingBeforeCall: Boolean,
+        resetA2dpProfile: Boolean = false,
+    ): Boolean = SaicMediaPlayer.recoverBluetoothAudioAfterCall(
+        context = context,
+        wasPlayingBeforeCall = wasPlayingBeforeCall,
+        resetA2dpProfile = resetA2dpProfile,
+    )
 }
