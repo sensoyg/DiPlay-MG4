@@ -31,6 +31,7 @@ internal class Mg4CallMonitorLogic(
     )
 
     private var lastCarPlayForegroundMs = -1L
+    private var lastMusicActiveMs = -1L
     private var inCall = false
     private var returnOnCall = false
     private var wasMusicPlayingBeforeCall = false
@@ -51,6 +52,9 @@ internal class Mg4CallMonitorLogic(
             lastCarPlayForegroundMs = nowMs
             if (postCallReturnUntilMs >= 0L) postCallReturnUntilMs = -1L
         }
+        if (!inCall && !callActive && musicActive) {
+            lastMusicActiveMs = nowMs
+        }
 
         var bringToFront = false
         var recoverAudio = false
@@ -58,7 +62,8 @@ internal class Mg4CallMonitorLogic(
 
         if (!inCall && callActive) {
             inCall = true
-            wasMusicPlayingBeforeCall = musicActive
+            wasMusicPlayingBeforeCall = musicActive ||
+                (lastMusicActiveMs >= 0L && nowMs - lastMusicActiveMs <= foregroundGraceMs)
             val recentlyInCarPlay = carPlayForeground ||
                 (lastCarPlayForegroundMs >= 0L && nowMs - lastCarPlayForegroundMs <= foregroundGraceMs)
             returnOnCall = autoReturnEnabled && (recentlyInCarPlay || isCarPhonePackage(topPackage))
@@ -117,6 +122,7 @@ internal class Mg4CallMonitorLogic(
 
     fun reset() {
         lastCarPlayForegroundMs = -1L
+        lastMusicActiveMs = -1L
         inCall = false
         returnOnCall = false
         wasMusicPlayingBeforeCall = false
