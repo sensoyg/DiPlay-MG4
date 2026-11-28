@@ -2,12 +2,18 @@ name: Build MG4 Platform APK
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish GitHub Release for in-app OTA updates'
+        required: false
+        default: true
+        type: boolean
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -97,3 +103,21 @@ jobs:
           name: MG4CPlay-v${{ steps.sign.outputs.version }}-platform
           path: ${{ steps.sign.outputs.apk_path }}
 
+      - name: Publish GitHub Release for OTA
+        if: |
+          steps.auth.outputs.standalone == 'true' &&
+          (github.event_name == 'push' || inputs.publish_release == true)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.sign.outputs.version }}
+          APK: ${{ steps.sign.outputs.apk_path }}
+          VERSION: ${{ steps.sign.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --target "${{ github.sha }}" \
+              --title "MG4CPlay v${VERSION}" \
+              --notes "MG4 DBI68 platform-signed build (v${VERSION})."
+          fi

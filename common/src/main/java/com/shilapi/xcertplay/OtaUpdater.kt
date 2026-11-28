@@ -25,7 +25,7 @@ internal object OtaUpdater {
     private const val TAG = "DiPlay_OTA"
     private const val SHELL_TMP_DIR = "/data/local/tmp"
     private const val STAGED_APK_NAME = "mg4cplay-update.apk"
-    private const val RELEASES = "https://api.github.com/repos/fatihdonmezdev/DiPlay-MG4/releases?per_page=20"
+    private const val RELEASES = "https://api.github.com/repos/sensoyg/DiPlay-MG4/releases?per_page=20"
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
@@ -254,7 +254,7 @@ internal object OtaUpdater {
         }
     }
 
-    private fun select(releases: JSONArray, current: String): Release? {
+    internal fun select(releases: JSONArray, current: String): Release? {
         for (i in 0 until releases.length()) {
             val release = releases.getJSONObject(i)
             if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue
@@ -273,7 +273,7 @@ internal object OtaUpdater {
         return null
     }
 
-    private fun compare(left: String, right: String): Int {
+    internal fun compare(left: String, right: String): Int {
         fun parts(value: String) = Regex("\\d+").findAll(value).map { it.value.toIntOrNull() ?: 0 }.toList()
         val a = parts(left); val b = parts(right)
         for (i in 0 until maxOf(a.size, b.size)) {
