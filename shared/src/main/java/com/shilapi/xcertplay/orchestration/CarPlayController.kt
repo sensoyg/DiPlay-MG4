@@ -1302,7 +1302,8 @@ class CarPlayController(
         repeat(SOURCE_SWITCH_ATTEMPTS) { attempt ->
             if (closed || phase != Phase.WIRELESS) return
             val sent = sendSaicMediaBtSwitch(CommandParcelable.SWITCH_SOURCE_PLAY)
-            val mediaResumed = runCatching { SaicMediaPlayer.playPause() }.getOrDefault(false)
+            val mediaResumed = runCatching { SaicMediaPlayer.ensureBluetoothMusicActive(appContext) }
+                .getOrDefault(false)
             if (sent || mediaResumed) {
                 debugLog("car source: switched to BT Music (attempt ${attempt + 1}, serviceSent=$sent, mediaResumed=$mediaResumed)")
                 return
@@ -1760,7 +1761,18 @@ class CarPlayController(
         if (hotspotMode == WirelessHotspotMode.MANUAL &&
             com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) == false
         ) {
-            throw IOException("The car hotspot is off. Turn it on in the car settings and connect again.")
+            if (com.shilapi.xcertplay.network.CarHotspotController.enable(appContext)) {
+                repeat(10) {
+                    if (isStaleWirelessRun(generation)) return@repeat
+                    if (com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) != false) {
+                        return@repeat
+                    }
+                    Thread.sleep(500L)
+                }
+            }
+            if (com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) == false) {
+                throw IOException("The car hotspot is off. Turn it on in the car settings and connect again.")
+            }
         }
         val manager: WirelessHotspotManager = when (hotspotMode) {
             WirelessHotspotMode.WIFI_P2P -> WifiP2pGroupManager(appContext, ::debugLog)

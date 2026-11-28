@@ -72,6 +72,8 @@ object AirPlayPersistence {
     private const val KEY_AUTO_START_ON_BOOT = "auto_start_on_boot"
     private const val KEY_LAUNCHER_OVERLAY_ENABLED = "mg4_launcher_overlay_enabled"
     private const val KEY_NIGHT_MODE_PREF = "carplay_night_mode_pref"
+    private const val KEY_AUTO_RETURN_ON_CALL = "mg4_auto_return_on_call"
+    private const val KEY_POST_CALL_AUDIO_RECOVERY = "mg4_post_call_audio_recovery"
     private const val KEY_LOCATION_REPORTING_ENABLED = "location_reporting_enabled"
     private const val KEY_MFI_TARGET = "mfi_target"
     private const val KEY_MFI_I2C_PATH = "mfi_i2c_path"
@@ -340,11 +342,31 @@ object AirPlayPersistence {
 
     fun loadLauncherOverlayEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_LAUNCHER_OVERLAY_ENABLED, true)
+            .getBoolean(KEY_LAUNCHER_OVERLAY_ENABLED, false)
 
     fun saveLauncherOverlayEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_LAUNCHER_OVERLAY_ENABLED, enabled)
+            .apply()
+    }
+
+    fun loadAutoReturnOnCallEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_RETURN_ON_CALL, true)
+
+    fun saveAutoReturnOnCallEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_AUTO_RETURN_ON_CALL, enabled)
+            .apply()
+    }
+
+    fun loadPostCallAudioRecoveryEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_POST_CALL_AUDIO_RECOVERY, true)
+
+    fun savePostCallAudioRecoveryEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_POST_CALL_AUDIO_RECOVERY, enabled)
             .apply()
     }
 

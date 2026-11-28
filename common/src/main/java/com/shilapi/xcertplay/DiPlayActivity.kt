@@ -5,10 +5,12 @@ package com.shilapi.xcertplay
 import android.Manifest
 import android.app.AlertDialog
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -67,11 +69,29 @@ class DiPlayActivity : ComponentActivity() {
     private var exportButton: Button? = null
     private var adbStatus: TextView? = null
     private var adbCheckGeneration = 0
+    private var hotspotDialog: AlertDialog? = null
+    private var waitingHotspotForConnect = false
+    private var lastHotspotOff: Boolean? = null
+    private var hotspotReceiverRegistered = false
+    private val hotspotStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            syncHotspotState()
+        }
+    }
+    private val hotspotWaitTimeout = Runnable {
+        if (!isFinishing && !isDestroyed && waitingHotspotForConnect && carHotspotOff()) {
+            carHotspotOffDialog()
+        }
+    }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         connect(notificationTransport)
     }
     private val tick = object : Runnable {
-        override fun run() { refreshStatus(); handler.postDelayed(this, 1000) }
+        override fun run() {
+            syncHotspotState()
+            refreshStatus()
+            handler.postDelayed(this, 1000)
+        }
     }
     private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) choosePhone() else permissionHelp(getString(R.string.nearby_devices), getString(R.string.allow_nearby_devices_so_diplay_can_connect_to_your_paired))
@@ -160,6 +180,18 @@ class DiPlayActivity : ComponentActivity() {
             return
         }
         handler.removeCallbacks(tick); handler.post(tick)
+        if (!hotspotReceiverRegistered) {
+            val filter = IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED")
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(hotspotStateReceiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    registerReceiver(hotspotStateReceiver, filter)
+                }
+                hotspotReceiverRegistered = true
+            }
+        }
+        syncHotspotState()
         // Back from the car settings: refresh the car hotspot reminder on the home page.
         if (!initialLaunch && (page == "home" || page == "settings" || page == "connection")) render()
         if (initialLaunch) {
@@ -175,7 +207,20 @@ class DiPlayActivity : ComponentActivity() {
             }
         }
     }
-    override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
+    override fun onPause() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(hotspotWaitTimeout)
+        if (hotspotReceiverRegistered) {
+            runCatching { unregisterReceiver(hotspotStateReceiver) }
+            hotspotReceiverRegistered = false
+        }
+        super.onPause()
+    }
+    override fun onDestroy() {
+        hotspotDialog?.dismiss()
+        hotspotDialog = null
+        super.onDestroy()
+    }
 
     private fun render() {
         status = null; connectButton = null; disconnectButton = null; lastRunning = null
@@ -397,6 +442,16 @@ class DiPlayActivity : ComponentActivity() {
                 nightModes.indexOf(AirPlayPersistence.loadNightModePreference(this)).coerceAtLeast(0),
                 reconnects = false) {
                 AirPlayPersistence.saveNightModePreference(this, nightModes[it])
+            }
+            toggle(card, getString(R.string.mg4_auto_return_on_call),
+                getString(R.string.mg4_auto_return_on_call_description),
+                AirPlayPersistence.loadAutoReturnOnCallEnabled(this)) { enabled ->
+                AirPlayPersistence.saveAutoReturnOnCallEnabled(this, enabled)
+            }
+            toggle(card, getString(R.string.mg4_post_call_audio_recovery),
+                getString(R.string.mg4_post_call_audio_recovery_description),
+                AirPlayPersistence.loadPostCallAudioRecoveryEnabled(this)) { enabled ->
+                AirPlayPersistence.savePostCallAudioRecoveryEnabled(this, enabled)
             }
             if (android.os.Process.myUid() == android.os.Process.SYSTEM_UID &&
                 Mg4LauncherOverlaySupport.isDetectedSupported()
@@ -675,16 +730,53 @@ class DiPlayActivity : ComponentActivity() {
         }, 1_500)
     }
 
+    private fun syncHotspotState() {
+        val isOff = carHotspotOff()
+        val previous = lastHotspotOff
+        lastHotspotOff = isOff
+        if (!isOff) {
+            handler.removeCallbacks(hotspotWaitTimeout)
+            if (hotspotDialog?.isShowing == true) {
+                hotspotDialog?.dismiss()
+                hotspotDialog = null
+            }
+            if (previous == true && (page == "home" || page == "connection")) {
+                render()
+            }
+            if (waitingHotspotForConnect) {
+                waitingHotspotForConnect = false
+                if (!CarPlayBackgroundSession.hasSession()) {
+                    connect(true)
+                }
+            }
+        } else if (previous == false && (page == "home" || page == "connection")) {
+            render()
+        }
+    }
+
     private fun carHotspotOff(): Boolean =
         AirPlayPersistence.loadWirelessHotspotMode(this) == WirelessHotspotMode.MANUAL &&
             com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(this) == false
 
     private fun carHotspotOffDialog() {
-        AlertDialog.Builder(this).setTitle(getString(R.string.car_hotspot_is_off))
+        if (hotspotDialog?.isShowing == true) return
+        waitingHotspotForConnect = true
+        hotspotDialog = AlertDialog.Builder(this).setTitle(getString(R.string.car_hotspot_is_off))
             .setMessage(getString(R.string.msg_car_hotspot_connect, AirPlayPersistence.loadManualHotspotSsid(this)))
             .setPositiveButton(getString(R.string.open_car_settings)) { _, _ -> openCarWifiSettings() }
-            .setNeutralButton(getString(R.string.connect)) { _, _ -> connect(true) }
-            .setNegativeButton(getString(R.string.cancel), null).show()
+            .setNeutralButton(getString(R.string.connect)) { _, _ ->
+                waitingHotspotForConnect = false
+                connect(true)
+            }
+            .setNegativeButton(getString(R.string.cancel)) { _, _ ->
+                waitingHotspotForConnect = false
+                handler.removeCallbacks(hotspotWaitTimeout)
+            }
+            .setOnCancelListener {
+                waitingHotspotForConnect = false
+                handler.removeCallbacks(hotspotWaitTimeout)
+            }
+            .show()
     }
 
     // BYD maps the AOSP tether action to its own hotspot screen; other firmware falls back to Wi-Fi settings.
@@ -1159,7 +1251,24 @@ class DiPlayActivity : ComponentActivity() {
             toast(getString(R.string.save_the_name_and_password_from_the_car_s_hotspot_settings))
             return
         }
-        if (wireless && carHotspotOff()) { carHotspotOffDialog(); return }
+        if (wireless && carHotspotOff()) {
+            val enableRequested = CarHotspotController.enable(applicationContext)
+            val starting = CarHotspotController.isStartingOrEnabled(applicationContext)
+            if (!carHotspotOff()) {
+                syncHotspotState()
+            } else if (enableRequested || starting) {
+                waitingHotspotForConnect = true
+                refreshStatus()
+                handler.removeCallbacks(hotspotWaitTimeout)
+                handler.postDelayed(hotspotWaitTimeout, HOTSPOT_WAIT_FALLBACK_MS)
+                return
+            } else {
+                carHotspotOffDialog()
+                return
+            }
+        }
+        waitingHotspotForConnect = false
+        handler.removeCallbacks(hotspotWaitTimeout)
         if (wireless && DiPlayPreferences.phoneAddress(this) == null) {
             pendingWireless = true; choosePhone(); return
         }
@@ -1284,6 +1393,7 @@ class DiPlayActivity : ComponentActivity() {
         val running = CarPlayBackgroundSession.hasSession()
         status?.text = when {
             setupError != null -> getString(R.string.setup_needs_attention)
+            waitingHotspotForConnect -> getString(R.string.waiting_for_car_hotspot_to_turn_on)
             CarPlayBackgroundSession.active -> getString(R.string.carplay_connected)
             running -> getString(R.string.connecting_to_your_iphone)
             DiPlayPreferences.phoneAddress(this)?.let { DiPlayBluetooth.isConnected(this, it) } == false ->
@@ -1552,6 +1662,7 @@ class DiPlayActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     companion object {
         private const val HOTSPOT_START_DELAY_MS = 1_500L
+        private const val HOTSPOT_WAIT_FALLBACK_MS = 8_000L
         private val BG = Color.rgb(12, 17, 27)
         private val SURFACE = Color.rgb(21, 30, 44)
         private val BORDER = Color.rgb(42, 56, 75)

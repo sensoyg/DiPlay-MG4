@@ -40,5 +40,111 @@ class Mg4EnhancementsTest {
         assertTrue(resolveNightMode(NightModePreference.DARK, systemDark = false, sideLightsOn = false))
         assertFalse(resolveNightMode(NightModePreference.LIGHT, systemDark = true, sideLightsOn = true))
     }
-}
 
+    @Test
+    fun callMonitorReturnsToCarPlayDuringAndAfterCallAndRecoversMusic() {
+        val self = "com.shihab.diplay.hudtest"
+        val logic = Mg4CallMonitorLogic(selfPackage = self)
+
+        // CarPlay is in foreground playing music before call.
+        var step = logic.step(
+            nowMs = 1_000L,
+            callActive = false,
+            musicActive = true,
+            carPlayForeground = true,
+            topPackage = self,
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+        )
+        assertFalse(step.bringCarPlayToFront)
+        assertFalse(step.recoverAudioAfterCall)
+
+        // Call arrives and car's BT dialer steals focus.
+        step = logic.step(
+            nowMs = 2_000L,
+            callActive = true,
+            musicActive = false,
+            carPlayForeground = false,
+            topPackage = "com.saicmotor.hmi.btphone",
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+        )
+        assertFalse(step.bringCarPlayToFront)
+
+        // After grace delay while dialer stays on top, pull CarPlay back to front.
+        step = logic.step(
+            nowMs = 3_000L,
+            callActive = true,
+            musicActive = false,
+            carPlayForeground = false,
+            topPackage = "com.saicmotor.hmi.btphone",
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+        )
+        assertTrue(step.bringCarPlayToFront)
+        assertFalse(step.recoverAudioAfterCall)
+
+        // Call ends while dialer or launcher is still visible -> recover audio & return to CarPlay.
+        step = logic.step(
+            nowMs = 10_000L,
+            callActive = false,
+            musicActive = false,
+            carPlayForeground = false,
+            topPackage = "com.saicmotor.hmi.launcher",
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+        )
+        assertTrue(step.recoverAudioAfterCall)
+        assertTrue(step.wasMusicPlayingBeforeCall)
+        assertTrue(step.bringCarPlayToFront)
+    }
+
+    @Test
+    fun callMonitorDoesNotHijackNonPhoneAppsOrDisabledSettings() {
+        val self = "com.shihab.diplay.hudtest"
+        val logic = Mg4CallMonitorLogic(selfPackage = self)
+
+        logic.step(
+            nowMs = 1_000L,
+            callActive = false,
+            musicActive = false,
+            carPlayForeground = true,
+            topPackage = self,
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = false,
+        )
+        logic.step(
+            nowMs = 2_000L,
+            callActive = true,
+            musicActive = false,
+            carPlayForeground = false,
+            topPackage = "com.saicmotor.hmi.btphone",
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = false,
+        )
+        // User manually switched to MG4Control during call -> do not override.
+        var step = logic.step(
+            nowMs = 4_000L,
+            callActive = true,
+            musicActive = false,
+            carPlayForeground = false,
+            topPackage = "com.mg4.control",
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = false,
+        )
+        assertFalse(step.bringCarPlayToFront)
+
+        // Call ends while user is still on MG4Control -> do not pull back and respect disabled recovery.
+        step = logic.step(
+            nowMs = 6_000L,
+            callActive = false,
+            musicActive = false,
+            carPlayForeground = false,
+            topPackage = "com.mg4.control",
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = false,
+        )
+        assertFalse(step.bringCarPlayToFront)
+        assertFalse(step.recoverAudioAfterCall)
+    }
+}

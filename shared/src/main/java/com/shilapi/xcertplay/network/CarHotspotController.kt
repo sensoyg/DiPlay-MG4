@@ -104,6 +104,11 @@ object CarHotspotController {
         }.getOrDefault(false)
     }
 
+    fun isStartingOrEnabled(context: Context): Boolean {
+        val wifi = context.applicationContext.getSystemService(WifiManager::class.java) ?: return false
+        return hotspotIsStarting(wifi)
+    }
+
     private fun hotspotIsStarting(wifi: WifiManager): Boolean = runCatching {
         val state = WifiManager::class.java.getMethod("getWifiApState").invoke(wifi) as Int
         state == WIFI_AP_STATE_ENABLING || state == WIFI_AP_STATE_ENABLED

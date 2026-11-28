@@ -510,5 +510,12 @@
     <string name="contrib_audio_home_nav_channel_note">0 = otomatik yönlendirme. 1–10 değerleri ana ünitenin araç çıkışlarına yönlendirebileceği eski Android akış kimlikleridir. Önizlemek için dokunun. Değişiklikler yeniden bağlanmada uygulanır.</string>
     <string name="contrib_audio_home_toggle_audio_focus">Ses odağı</string>
     <string name="contrib_audio_home_toggle_audio_focus_desc">CarPlay medyası ses odağını alır. Etkinleştirildiğinde ses kayboluyorsa kapatın. Değişiklikler yeniden bağlanmada uygulanır.</string>
+    <string name="waiting_for_car_hotspot_to_turn_on">Araç hotspot\'unun açılması bekleniyor…</string>
+    <string name="mg4_auto_return_on_call">Telefon aramasında CarPlay\'e dön</string>
+    <string name="mg4_auto_return_on_call_description">Arama geldiğinde veya görüşme bittiğinde aracın telefon ekranı açılırsa CarPlay\'i otomatik olarak tekrar öne getirir.</string>
+    <string name="mg4_post_call_audio_recovery">Görüşme sonrası Bluetooth müziği düzelt</string>
+    <string name="mg4_post_call_audio_recovery_description">Telefon görüşmesi bittikten sonra takılı kalan arama ses yolunu temizleyip Bluetooth müziği yeniden başlatır.</string>
+    <string name="refresh_bluetooth_audio">Bluetooth sesini yenile</string>
+    <string name="bluetooth_audio_refreshed">Bluetooth sesi yenileniyor…</string>
 </resources>
 

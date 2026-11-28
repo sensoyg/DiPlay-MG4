@@ -503,4 +503,11 @@
     <string name="import_car_hotspot">Read hotspot from car</string>
     <string name="car_hotspot_imported">Imported car hotspot: %1$s</string>
     <string name="car_hotspot_unreadable">Could not read saved car hotspot details on this firmware</string>
+    <string name="waiting_for_car_hotspot_to_turn_on">Waiting for the car hotspot to turn on…</string>
+    <string name="mg4_auto_return_on_call">Return to CarPlay on phone calls</string>
+    <string name="mg4_auto_return_on_call_description">Automatically brings CarPlay back to the front if the car\'s phone app opens on a call or stays open after hanging up.</string>
+    <string name="mg4_post_call_audio_recovery">Fix Bluetooth music after calls</string>
+    <string name="mg4_post_call_audio_recovery_description">Clears lingering call audio routing and resumes Bluetooth music after a phone call ends.</string>
+    <string name="refresh_bluetooth_audio">Refresh Bluetooth audio</string>
+    <string name="bluetooth_audio_refreshed">Refreshing Bluetooth audio…</string>
 </resources>

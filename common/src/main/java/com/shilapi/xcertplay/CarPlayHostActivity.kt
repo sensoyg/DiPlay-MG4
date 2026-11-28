@@ -1,8 +1,10 @@
 package com.shilapi.xcertplay
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.ColorStateList
@@ -42,6 +44,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -332,6 +335,11 @@ class CarPlayHostActivity : ComponentActivity() {
     private var startAfterHandshakeReset = false
     private var restartGeneration = 0
     private var reconnectScheduled = false
+    private var pendingReconnectRunnable: Runnable? = null
+    private var waitingForCarHotspot = false
+    private var hotspotReceiverRegistered = false
+    @Volatile private var hostResumed = false
+    private var callAndAudioMonitor: Mg4CallAndAudioMonitor? = null
     private var startupWatchdogAttempts = 0
     private var videoStallRecoveryAt = 0L
     private var sessionLog: SessionLogFile? = null
@@ -350,6 +358,11 @@ class CarPlayHostActivity : ComponentActivity() {
             if (shuttingDown.get() || activeAirPlaySession == null) return
             refreshAndSyncDarkMode()
             mainHandler.postDelayed(this, NIGHT_MODE_POLL_MILLIS)
+        }
+    }
+    private val hotspotStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            onHotspotStateBroadcast()
         }
     }
     private val applyDisplaySize = Runnable {
@@ -441,7 +454,19 @@ class CarPlayHostActivity : ComponentActivity() {
             "Host started; MFI target=${mfiTargetLabel(mfiTarget)}; " +
                 "transport=${if (wirelessEnabled) "wireless" else "wired"}",
         )
+        callAndAudioMonitor = Mg4CallAndAudioMonitor(
+            context = applicationContext,
+            isSessionActive = { CarPlayBackgroundSession.active && !shuttingDown.get() },
+            isHostResumed = { hostResumed },
+            log = { message -> runOnUiThread { appendLog(message) } },
+        )
+        registerHotspotReceiver()
         val reusedBackgroundSession = adoptBackgroundSession()
+        if (reusedBackgroundSession && CarPlayBackgroundSession.active &&
+            com.shilapi.xcertplay.vehicle.VehicleIntegration.isMg4(applicationContext)
+        ) {
+            callAndAudioMonitor?.start()
+        }
         microphoneAvailable =
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         microphonePermissionResolved = microphoneAvailable
@@ -585,6 +610,7 @@ class CarPlayHostActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        hostResumed = true
         val languagePreference = AppLocale.preference(this)
         if (Build.VERSION.SDK_INT < 33 && languagePreference != languagePreferenceAtCreate) {
             languagePreferenceAtCreate = languagePreference
@@ -757,6 +783,11 @@ class CarPlayHostActivity : ComponentActivity() {
         if (hasFocus) applyFullscreenMode()
     }
 
+    override fun onPause() {
+        hostResumed = false
+        super.onPause()
+    }
+
     override fun onStop() {
         // The controller, USB/iAP2 link, and VPN attachment intentionally outlive the UI.
         super.onStop()
@@ -775,6 +806,12 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        hostResumed = false
+        callAndAudioMonitor?.destroy()
+        callAndAudioMonitor = null
+        unregisterHotspotReceiver()
+        pendingReconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingReconnectRunnable = null
         clusterMonitor?.stop()
         dismissClusterPresentation()
         mainHandler.removeCallbacks(applyDisplaySize)
@@ -1380,6 +1417,33 @@ class CarPlayHostActivity : ComponentActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(46) },
         )
+
+        if (com.shilapi.xcertplay.vehicle.VehicleIntegration.isMg4(applicationContext)) {
+            val refreshAudioButton = Button(this).apply {
+                text = getString(R.string.refresh_bluetooth_audio)
+                isAllCaps = false
+                textSize = 17f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(MENU_TRACK_OFF)
+                minHeight = dp(52)
+                setOnClickListener {
+                    callAndAudioMonitor?.refreshBluetoothAudioNow()
+                    Toast.makeText(
+                        this@CarPlayHostActivity,
+                        getString(R.string.bluetooth_audio_refreshed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    closeSettingsMenu()
+                }
+            }
+            content.addView(
+                refreshAudioButton,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(12) },
+            )
+        }
 
         val exitApplicationButton = Button(this).apply {
             text = getString(R.string.exit_application)
@@ -3014,9 +3078,13 @@ class CarPlayHostActivity : ComponentActivity() {
                     armVideoStallWatchdog()
                     CarPlayBackgroundSession.active = true
                     reconnectAttempts = 0
+                    waitingForCarHotspot = false
                     refreshAndSyncDarkMode(forceSync = true)
                     mainHandler.removeCallbacks(nightModePoll)
                     mainHandler.postDelayed(nightModePoll, NIGHT_MODE_POLL_MILLIS)
+                    if (com.shilapi.xcertplay.vehicle.VehicleIntegration.isMg4(applicationContext)) {
+                        callAndAudioMonitor?.start()
+                    }
                     if (menuOpen) return@runOnUiThread
                     appendLog("AirPlay session active")
                 }
@@ -3026,6 +3094,7 @@ class CarPlayHostActivity : ComponentActivity() {
                 runOnUiThread {
                     cancelVideoStallWatchdog()
                     mainHandler.removeCallbacks(nightModePoll)
+                    callAndAudioMonitor?.stop()
                     if (activeAirPlaySession === session) activeAirPlaySession = null
                     CarPlayBackgroundSession.active = false
                     if (menuOpen || controllerGeneration != restartGeneration) {
@@ -3337,7 +3406,9 @@ class CarPlayHostActivity : ComponentActivity() {
         if (!CarPlayBackgroundSession.isOwner(this)) return
         if (shuttingDown.get() || menuOpen || handshakeResetInProgress) return
         if (reconnectScheduled) return
-        if (activeAirPlaySession == null && reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+        val hotspotOff = isHotspotOffReason(reason)
+        waitingForCarHotspot = hotspotOff
+        if (!hotspotOff && activeAirPlaySession == null && reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
             cancelStartupWatchdog()
             setConnectionStage(getString(R.string.carplay_reconnect_limit_reached))
             appendLog("$reason; automatic retry limit reached ($MAX_RECONNECT_ATTEMPTS)")
@@ -3345,28 +3416,74 @@ class CarPlayHostActivity : ComponentActivity() {
         }
         reconnectScheduled = true
         val generation = restartGeneration
-        val delayMillis = if (reason.contains("AirPlay iAP tunnel", ignoreCase = true)) {
-            IAP_TUNNEL_RECONNECT_DELAY_MILLIS
-        } else {
-            (RECONNECT_DELAY_MILLIS * (1L shl reconnectAttempts.coerceAtMost(4))).coerceAtMost(30_000L)
+        val delayMillis = when {
+            hotspotOff -> HOTSPOT_OFF_RETRY_MILLIS
+            reason.contains("AirPlay iAP tunnel", ignoreCase = true) -> IAP_TUNNEL_RECONNECT_DELAY_MILLIS
+            else -> (RECONNECT_DELAY_MILLIS * (1L shl reconnectAttempts.coerceAtMost(4))).coerceAtMost(30_000L)
         }
-        reconnectAttempts += 1
+        if (!hotspotOff) reconnectAttempts += 1
         appendLog("$reason; retrying in ${delayMillis}ms")
-        mainHandler.postDelayed(
-            {
-                reconnectScheduled = false
-                if (
-                    shuttingDown.get() ||
-                    menuOpen ||
-                    handshakeResetInProgress ||
-                    generation != restartGeneration
-                ) {
-                    return@postDelayed
-                }
-                restartCarPlay("Reconnecting after $reason")
-            },
-            delayMillis,
-        )
+        pendingReconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        val retryTask = Runnable {
+            pendingReconnectRunnable = null
+            reconnectScheduled = false
+            if (
+                shuttingDown.get() ||
+                menuOpen ||
+                handshakeResetInProgress ||
+                generation != restartGeneration
+            ) {
+                return@Runnable
+            }
+            if (waitingForCarHotspot &&
+                com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(applicationContext) == false
+            ) {
+                com.shilapi.xcertplay.network.CarHotspotController.enable(applicationContext)
+            }
+            restartCarPlay("Reconnecting after $reason")
+        }
+        pendingReconnectRunnable = retryTask
+        mainHandler.postDelayed(retryTask, delayMillis)
+    }
+
+    private fun isHotspotOffReason(reason: String): Boolean =
+        reason.contains("hotspot is off", ignoreCase = true) ||
+            reason.contains("hotspot'u kapalı", ignoreCase = true) ||
+            reason.contains(getString(R.string.car_hotspot_is_off), ignoreCase = true)
+
+    private fun registerHotspotReceiver() {
+        if (hotspotReceiverRegistered) return
+        val filter = IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED")
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(hotspotStateReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(hotspotStateReceiver, filter)
+            }
+            hotspotReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterHotspotReceiver() {
+        if (!hotspotReceiverRegistered) return
+        runCatching { unregisterReceiver(hotspotStateReceiver) }
+        hotspotReceiverRegistered = false
+    }
+
+    private fun onHotspotStateBroadcast() {
+        if (shuttingDown.get() || !wirelessEnabled || activeAirPlaySession != null || menuOpen) return
+        if (!waitingForCarHotspot) return
+        if (com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(applicationContext) == true) {
+            appendLog("Car hotspot turned on; starting CarPlay immediately")
+            waitingForCarHotspot = false
+            reconnectScheduled = false
+            reconnectAttempts = 0
+            pendingReconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingReconnectRunnable = null
+            if (!handshakeResetInProgress) {
+                restartCarPlay("Car hotspot turned on")
+            }
+        }
     }
 
     private fun armStartupWatchdog() {
@@ -3524,6 +3641,10 @@ class CarPlayHostActivity : ComponentActivity() {
         restartGeneration += 1
         cancelStartupWatchdog()
         cancelVideoStallWatchdog()
+        waitingForCarHotspot = false
+        pendingReconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingReconnectRunnable = null
+        callAndAudioMonitor?.stop()
         mainHandler.removeCallbacks(applyDisplaySize)
         val oldController = controller
         val oldSink = sink
@@ -3676,6 +3797,8 @@ class CarPlayHostActivity : ComponentActivity() {
         message.contains("unsupported", true) || message.contains("not supported", true) -> getString(R.string.this_head_unit_may_not_support_wireless_carplay_try_a_usb)
         message.contains("denied", true) || message.contains("permission", true) ->
             getString(R.string.allow_the_connection_permission_to_continue) + "\n" + message
+        message.contains("hotspot is off", true) || message.contains("hotspot'u kapalı", true) ->
+            getString(R.string.waiting_for_car_hotspot_to_turn_on)
         message.contains("Failed", true) || message.contains("error", true) ->
             getString(R.string.connection_interrupted_retrying) + "\n" + message
         message.contains("Waiting for iPhone", true) || message.contains("Discovering iPhone", true) -> getString(R.string.connect_your_iphone_with_a_usb_cable)
@@ -3789,6 +3912,7 @@ class CarPlayHostActivity : ComponentActivity() {
         const val LOG_RETENTION_MILLIS = 5 * 60_000L
         const val DISPLAY_CHANGE_DEBOUNCE_MILLIS = 500L
         const val RECONNECT_DELAY_MILLIS = 2_000L
+        const val HOTSPOT_OFF_RETRY_MILLIS = 5_000L
         const val IAP_TUNNEL_RECONNECT_DELAY_MILLIS = 15_000L
         const val CONTROLLER_CLOSE_TIMEOUT_MILLIS = 4_000L
         const val STARTUP_HOTSPOT_WARNING_MILLIS = 20_000L
