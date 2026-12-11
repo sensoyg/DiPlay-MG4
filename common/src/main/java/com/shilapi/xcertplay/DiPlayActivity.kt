@@ -78,12 +78,12 @@ class DiPlayActivity : ComponentActivity() {
             syncHotspotState()
         }
     }
-    private val hotspotWaitTimeout = Runnable {
+    private val hotspotWaitTimeout: Runnable = Runnable {
         if (!isFinishing && !isDestroyed && waitingHotspotForConnect && carHotspotOff()) {
             CarHotspotController.enableAsync(applicationContext) {
                 if (!isFinishing && !isDestroyed) syncHotspotState()
             }
-            handler.postDelayed(this.hotspotWaitTimeout, HOTSPOT_WAIT_FALLBACK_MS)
+            handler.postDelayed(hotspotWaitTimeout, HOTSPOT_WAIT_FALLBACK_MS)
         }
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
