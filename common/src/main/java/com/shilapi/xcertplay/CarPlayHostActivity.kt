@@ -3438,7 +3438,7 @@ class CarPlayHostActivity : ComponentActivity() {
             if (waitingForCarHotspot &&
                 com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(applicationContext) == false
             ) {
-                com.shilapi.xcertplay.network.CarHotspotController.enable(applicationContext)
+                com.shilapi.xcertplay.network.CarHotspotController.enableAsync(applicationContext)
             }
             restartCarPlay("Reconnecting after $reason")
         }

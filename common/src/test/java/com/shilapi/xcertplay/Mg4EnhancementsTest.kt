@@ -147,4 +147,44 @@ class Mg4EnhancementsTest {
         assertFalse(step.bringCarPlayToFront)
         assertFalse(step.recoverAudioAfterCall)
     }
+
+    @Test
+    fun callMonitorReturnsToCarPlayWhenSaicPhoneStealsFocusWithoutAudioMode() {
+        val self = "com.shihab.diplay"
+        val logic = Mg4CallMonitorLogic(selfPackage = self)
+
+        logic.step(
+            nowMs = 1_000L,
+            callActive = false,
+            musicActive = false,
+            carPlayForeground = true,
+            topPackage = self,
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+        )
+
+        var step = logic.step(
+            nowMs = 2_000L,
+            callActive = false,
+            musicActive = false,
+            carPlayForeground = false,
+            topPackage = "com.saicmotor.hmi.phone",
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+        )
+        assertFalse(step.bringCarPlayToFront)
+
+        step = logic.step(
+            nowMs = 2_700L,
+            callActive = false,
+            musicActive = false,
+            carPlayForeground = false,
+            topPackage = "com.saicmotor.hmi.phone",
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+        )
+        assertTrue(step.bringCarPlayToFront)
+        assertTrue(Mg4CallMonitorLogic.isCarPhonePackage("com.saicmotor.hmi.phone"))
+        assertFalse(Mg4CallMonitorLogic.isCarPhonePackage("com.saicmotor.hmi.launcher"))
+    }
 }

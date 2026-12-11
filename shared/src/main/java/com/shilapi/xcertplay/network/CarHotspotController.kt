@@ -104,18 +104,158 @@ object CarHotspotController {
         }.getOrDefault(false)
     }
 
+    private val recoveryLock = Any()
+    private val recoveryExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "mg4-hotspot-recovery").apply { isDaemon = true }
+    }
+    @Volatile private var recoveryInFlight = false
+
+    fun enableAsync(context: Context, onComplete: ((Boolean) -> Unit)? = null) {
+        val app = context.applicationContext
+        if (CarHotspotStatus.isEnabled(app) == true) {
+            onComplete?.invoke(true)
+            return
+        }
+        if (recoveryInFlight) return
+        recoveryInFlight = true
+        recoveryExecutor.execute {
+            val ok = try {
+                ensureEnabledWithRecovery(app)
+            } finally {
+                recoveryInFlight = false
+            }
+            onComplete?.let { cb ->
+                Handler(Looper.getMainLooper()).post { cb(ok) }
+            }
+        }
+    }
+
+    fun ensureEnabledWithRecovery(
+        context: Context,
+        maxAttempts: Int = 3,
+        isCancelled: () -> Boolean = { false },
+    ): Boolean = synchronized(recoveryLock) {
+        val app = context.applicationContext
+        if (CarHotspotStatus.isEnabled(app) == true) return true
+        val wifi = app.getSystemService(WifiManager::class.java) ?: return false
+
+        for (attempt in 1..maxAttempts) {
+            if (isCancelled()) return false
+            val state = getWifiApState(wifi)
+            if (state == WIFI_AP_STATE_ENABLED) return true
+
+            if (state == WIFI_AP_STATE_ENABLING) {
+                if (waitForHotspotState(wifi, timeoutMs = 3_000L, isCancelled = isCancelled)) {
+                    return true
+                }
+            }
+
+            val currentState = getWifiApState(wifi)
+            if (currentState == WIFI_AP_STATE_FAILED || attempt > 1) {
+                Log.w(TAG, "MG hotspot in state=$currentState on attempt=$attempt; resetting before retry")
+                stop(app)
+                waitUntilNotDisablingOrFailed(wifi, timeoutMs = 1_500L, isCancelled = isCancelled)
+            }
+
+            if (isCancelled()) return false
+            enable(app)
+            if (waitForHotspotState(wifi, timeoutMs = 3_500L, isCancelled = isCancelled)) {
+                return true
+            }
+        }
+        return CarHotspotStatus.isEnabled(app) == true
+    }
+
+    @Suppress("DEPRECATION")
+    fun stop(context: Context): Boolean {
+        val app = context.applicationContext
+        val wifi = app.getSystemService(WifiManager::class.java)
+        val legacyStopped = if (wifi != null) {
+            runCatching {
+                WifiManager::class.java
+                    .getMethod(
+                        "setWifiApEnabled",
+                        WifiConfiguration::class.java,
+                        Boolean::class.javaPrimitiveType,
+                    )
+                    .invoke(wifi, null, false) as? Boolean ?: false
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        val tetherStopped = runCatching {
+            val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
+            val serviceField = ConnectivityManager::class.java.getDeclaredField("mService")
+                .apply { isAccessible = true }
+            val service = serviceField.get(connectivity) ?: return@runCatching false
+            val method = service.javaClass.methods.firstOrNull { candidate ->
+                candidate.name == "stopTethering" &&
+                    candidate.parameterTypes.size == 1 &&
+                    candidate.parameterTypes[0] == Int::class.javaPrimitiveType
+            } ?: return@runCatching false
+            method.invoke(service, TETHERING_WIFI)
+            true
+        }.getOrDefault(false)
+        return legacyStopped || tetherStopped
+    }
+
     fun isStartingOrEnabled(context: Context): Boolean {
         val wifi = context.applicationContext.getSystemService(WifiManager::class.java) ?: return false
         return hotspotIsStarting(wifi)
     }
 
-    private fun hotspotIsStarting(wifi: WifiManager): Boolean = runCatching {
-        val state = WifiManager::class.java.getMethod("getWifiApState").invoke(wifi) as Int
-        state == WIFI_AP_STATE_ENABLING || state == WIFI_AP_STATE_ENABLED
-    }.getOrDefault(false)
+    private fun getWifiApState(wifi: WifiManager): Int? = runCatching {
+        WifiManager::class.java.getMethod("getWifiApState").invoke(wifi) as Int
+    }.getOrNull()
+
+    private fun hotspotIsStarting(wifi: WifiManager): Boolean {
+        val state = getWifiApState(wifi) ?: return false
+        return state == WIFI_AP_STATE_ENABLING || state == WIFI_AP_STATE_ENABLED
+    }
+
+    private fun waitForHotspotState(
+        wifi: WifiManager,
+        timeoutMs: Long,
+        isCancelled: () -> Boolean,
+    ): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (isCancelled()) return false
+            val state = getWifiApState(wifi)
+            if (state == WIFI_AP_STATE_ENABLED) return true
+            if (state == WIFI_AP_STATE_FAILED) return false
+            try {
+                Thread.sleep(250L)
+            } catch (_: InterruptedException) {
+                return false
+            }
+        }
+        return getWifiApState(wifi) == WIFI_AP_STATE_ENABLED
+    }
+
+    private fun waitUntilNotDisablingOrFailed(
+        wifi: WifiManager,
+        timeoutMs: Long,
+        isCancelled: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (isCancelled()) return
+            val state = getWifiApState(wifi)
+            if (state == WIFI_AP_STATE_DISABLED || state == WIFI_AP_STATE_ENABLED) return
+            try {
+                Thread.sleep(200L)
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
+    }
 
     private const val TAG = "xcertplay-hotspot"
+    private const val WIFI_AP_STATE_DISABLING = 10
+    private const val WIFI_AP_STATE_DISABLED = 11
     private const val WIFI_AP_STATE_ENABLING = 12
     private const val WIFI_AP_STATE_ENABLED = 13
+    private const val WIFI_AP_STATE_FAILED = 14
     private const val TETHERING_WIFI = 0
 }

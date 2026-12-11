@@ -1,7 +1,9 @@
 package com.shilapi.xcertplay
 
 import android.app.ActivityManager
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -20,9 +22,9 @@ import java.util.concurrent.Executors
 internal class Mg4CallMonitorLogic(
     private val selfPackage: String,
     private val foregroundGraceMs: Long = 5_000L,
-    private val dialerInterceptDelayMs: Long = 900L,
-    private val dialerInterceptCooldownMs: Long = 3_500L,
-    private val postCallWindowMs: Long = 4_000L,
+    private val dialerInterceptDelayMs: Long = 600L,
+    private val dialerInterceptCooldownMs: Long = 3_000L,
+    private val postCallWindowMs: Long = 5_000L,
 ) {
     data class Decision(
         val bringCarPlayToFront: Boolean = false,
@@ -56,6 +58,9 @@ internal class Mg4CallMonitorLogic(
             lastMusicActiveMs = nowMs
         }
 
+        val recentlyInCarPlay = carPlayForeground ||
+            (lastCarPlayForegroundMs >= 0L && nowMs - lastCarPlayForegroundMs <= foregroundGraceMs)
+
         var bringToFront = false
         var recoverAudio = false
         var preCallMusic = false
@@ -64,15 +69,15 @@ internal class Mg4CallMonitorLogic(
             inCall = true
             wasMusicPlayingBeforeCall = musicActive ||
                 (lastMusicActiveMs >= 0L && nowMs - lastMusicActiveMs <= foregroundGraceMs)
-            val recentlyInCarPlay = carPlayForeground ||
-                (lastCarPlayForegroundMs >= 0L && nowMs - lastCarPlayForegroundMs <= foregroundGraceMs)
             returnOnCall = autoReturnEnabled && (recentlyInCarPlay || isCarPhonePackage(topPackage))
             dialerVisibleSinceMs = -1L
             postCallReturnUntilMs = -1L
         }
 
         if (inCall && callActive) {
-            if (returnOnCall && isCarPhonePackage(topPackage)) {
+            val phoneUiOnTop = !carPlayForeground &&
+                (isCarPhonePackage(topPackage) || isLauncherPackage(topPackage) || topPackage == null)
+            if (returnOnCall && phoneUiOnTop) {
                 if (dialerVisibleSinceMs < 0L) {
                     dialerVisibleSinceMs = nowMs
                 } else if (nowMs - dialerVisibleSinceMs >= dialerInterceptDelayMs &&
@@ -113,6 +118,25 @@ internal class Mg4CallMonitorLogic(
             }
         }
 
+        // Some SAIC head-unit firmwares handle HFP calls in native BT firmware without updating
+        // Android's AudioManager.mode or BluetoothHeadset. If CarPlay was just in the foreground
+        // and the car's phone screen steals focus, return to CarPlay anyway.
+        if (!inCall && !bringToFront && autoReturnEnabled && !carPlayForeground &&
+            recentlyInCarPlay && isCarPhonePackage(topPackage)
+        ) {
+            if (dialerVisibleSinceMs < 0L) {
+                dialerVisibleSinceMs = nowMs
+            } else if (nowMs - dialerVisibleSinceMs >= dialerInterceptDelayMs &&
+                (lastBringToFrontMs < 0L || nowMs - lastBringToFrontMs >= dialerInterceptCooldownMs)
+            ) {
+                bringToFront = true
+                lastBringToFrontMs = nowMs
+                dialerVisibleSinceMs = -1L
+            }
+        } else if (!inCall) {
+            dialerVisibleSinceMs = -1L
+        }
+
         return Decision(
             bringCarPlayToFront = bringToFront,
             recoverAudioAfterCall = recoverAudio,
@@ -135,13 +159,18 @@ internal class Mg4CallMonitorLogic(
         fun isCarPhonePackage(packageName: String?): Boolean {
             val pkg = packageName?.trim()?.lowercase() ?: return false
             if (pkg == "com.shihab.diplay" || pkg.startsWith("com.shihab.diplay.")) return false
-            return "btphone" in pkg ||
+            if ("btphone" in pkg ||
                 "incallui" in pkg ||
                 "dialer" in pkg ||
                 "telecom" in pkg ||
                 pkg == "com.android.phone" ||
                 pkg == "com.saicmotor.hmi.bluetooth" ||
                 pkg == "com.saicmotor.bluetooth"
+            ) {
+                return true
+            }
+            return "saicmotor" in pkg &&
+                ("phone" in pkg || "call" in pkg || "bluetooth" in pkg || ".bt" in pkg)
         }
 
         fun isLauncherPackage(packageName: String?): Boolean {
@@ -171,15 +200,51 @@ internal class Mg4CallAndAudioMonitor(
     private val logic = Mg4CallMonitorLogic(appContext.packageName)
     private var running = false
     @Volatile private var scoAudioActive = false
+    @Volatile private var hfpClientCallHint = false
+    @Volatile private var headsetClientProxy: BluetoothProfile? = null
+
+    private val headsetClientListener = object : BluetoothProfile.ServiceListener {
+        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+            if (!running) {
+                runCatching { bluetoothAdapter()?.closeProfileProxy(profile, proxy) }
+                return
+            }
+            headsetClientProxy = proxy
+            pollOnce()
+        }
+
+        override fun onServiceDisconnected(profile: Int) {
+            headsetClientProxy = null
+        }
+    }
 
     private val scoReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED) return
-            val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothHeadset.STATE_AUDIO_DISCONNECTED)
-            val nextSco = state == BluetoothHeadset.STATE_AUDIO_CONNECTED || state == BluetoothHeadset.STATE_AUDIO_CONNECTING
-            if (nextSco != scoAudioActive) {
-                scoAudioActive = nextSco
-                pollOnce()
+            when (intent?.action) {
+                BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED,
+                ACTION_HFP_CLIENT_AUDIO_STATE_CHANGED,
+                -> {
+                    val state = intent.getIntExtra(
+                        BluetoothProfile.EXTRA_STATE,
+                        BluetoothHeadset.STATE_AUDIO_DISCONNECTED,
+                    )
+                    val nextSco = state == BluetoothHeadset.STATE_AUDIO_CONNECTED ||
+                        state == BluetoothHeadset.STATE_AUDIO_CONNECTING ||
+                        state == HFP_CLIENT_STATE_AUDIO_CONNECTED ||
+                        state == HFP_CLIENT_STATE_AUDIO_CONNECTING
+                    if (nextSco != scoAudioActive) {
+                        scoAudioActive = nextSco
+                        pollOnce()
+                    }
+                }
+                ACTION_HFP_CLIENT_CALL_CHANGED -> {
+                    val call = intent.getParcelableExtra<android.os.Parcelable>(EXTRA_HFP_CLIENT_CALL)
+                    val state = call?.let {
+                        runCatching { it.javaClass.getMethod("getState").invoke(it) as? Int }.getOrNull()
+                    }
+                    hfpClientCallHint = state != null && state in 0..5
+                    pollOnce()
+                }
             }
         }
     }
@@ -197,13 +262,21 @@ internal class Mg4CallAndAudioMonitor(
         running = true
         logic.reset()
         scoAudioActive = false
-        val filter = IntentFilter(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED)
+        hfpClientCallHint = false
+        val filter = IntentFilter().apply {
+            addAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED)
+            addAction(ACTION_HFP_CLIENT_AUDIO_STATE_CHANGED)
+            addAction(ACTION_HFP_CLIENT_CALL_CHANGED)
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 appContext.registerReceiver(scoReceiver, filter, Context.RECEIVER_EXPORTED)
             } else {
                 appContext.registerReceiver(scoReceiver, filter)
             }
+        }
+        runCatching {
+            bluetoothAdapter()?.getProfileProxy(appContext, headsetClientListener, HEADSET_CLIENT_PROFILE)
         }
         handler.post(pollTask)
     }
@@ -213,6 +286,11 @@ internal class Mg4CallAndAudioMonitor(
         running = false
         handler.removeCallbacksAndMessages(null)
         runCatching { appContext.unregisterReceiver(scoReceiver) }
+        headsetClientProxy?.let { proxy ->
+            runCatching { bluetoothAdapter()?.closeProfileProxy(HEADSET_CLIENT_PROFILE, proxy) }
+        }
+        headsetClientProxy = null
+        hfpClientCallHint = false
         logic.reset()
     }
 
@@ -238,7 +316,10 @@ internal class Mg4CallAndAudioMonitor(
         if (!running || !isSessionActive()) return
         val audio = appContext.getSystemService(AudioManager::class.java)
         val mode = audio?.mode ?: AudioManager.MODE_NORMAL
+        val hfpClientActive = hasActiveHfpClientCall()
         val callActive = scoAudioActive ||
+            hfpClientActive ||
+            hfpClientCallHint ||
             mode == AudioManager.MODE_RINGTONE ||
             mode == AudioManager.MODE_IN_CALL ||
             mode == AudioManager.MODE_IN_COMMUNICATION
@@ -255,7 +336,7 @@ internal class Mg4CallAndAudioMonitor(
             autoAudioRecoveryEnabled = AirPlayPersistence.loadPostCallAudioRecoveryEnabled(appContext),
         )
         if (decision.bringCarPlayToFront) {
-            log("Returning CarPlay to front after phone UI (top=$topPkg mode=$mode)")
+            log("Returning CarPlay to front after phone UI (top=$topPkg mode=$mode call=$callActive)")
             bringCarPlayToFront()
         }
         if (decision.recoverAudioAfterCall) {
@@ -313,9 +394,42 @@ internal class Mg4CallAndAudioMonitor(
         }
     }
 
+    private fun bluetoothAdapter(): BluetoothAdapter? = runCatching {
+        (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+            ?: BluetoothAdapter.getDefaultAdapter()
+    }.getOrNull()
+
+    private fun hasActiveHfpClientCall(): Boolean {
+        val proxy = headsetClientProxy ?: return false
+        return runCatching {
+            val adapter = bluetoothAdapter() ?: return false
+            val devices = proxy.connectedDevices
+            val getCurrentCalls = proxy.javaClass.getMethod(
+                "getCurrentCalls",
+                android.bluetooth.BluetoothDevice::class.java,
+            )
+            val targets = if (devices.isNotEmpty()) devices else adapter.bondedDevices.orEmpty().toList()
+            targets.any { device ->
+                val calls = getCurrentCalls.invoke(proxy, device) as? List<*> ?: return@any false
+                calls.any { call ->
+                    val state = call?.javaClass?.getMethod("getState")?.invoke(call) as? Int
+                    state != null && state in 0..5
+                }
+            }
+        }.getOrDefault(false)
+    }
+
     private companion object {
         const val TAG = "DiPlay-CallMonitor"
         const val POLL_INTERVAL_MS = 500L
         const val POST_CALL_SETTLE_MS = 750L
+        const val HEADSET_CLIENT_PROFILE = 16
+        const val ACTION_HFP_CLIENT_AUDIO_STATE_CHANGED =
+            "android.bluetooth.headsetclient.profile.action.AUDIO_STATE_CHANGED"
+        const val ACTION_HFP_CLIENT_CALL_CHANGED =
+            "android.bluetooth.headsetclient.profile.action.CALL_CHANGED"
+        const val EXTRA_HFP_CLIENT_CALL = "android.bluetooth.headsetclient.extra.CALL"
+        const val HFP_CLIENT_STATE_AUDIO_CONNECTING = 1
+        const val HFP_CLIENT_STATE_AUDIO_CONNECTED = 2
     }
 }

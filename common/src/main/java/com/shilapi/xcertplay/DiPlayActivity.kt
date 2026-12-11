@@ -80,7 +80,10 @@ class DiPlayActivity : ComponentActivity() {
     }
     private val hotspotWaitTimeout = Runnable {
         if (!isFinishing && !isDestroyed && waitingHotspotForConnect && carHotspotOff()) {
-            carHotspotOffDialog()
+            CarHotspotController.enableAsync(applicationContext) {
+                if (!isFinishing && !isDestroyed) syncHotspotState()
+            }
+            handler.postDelayed(this.hotspotWaitTimeout, HOTSPOT_WAIT_FALLBACK_MS)
         }
     }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -117,7 +120,9 @@ class DiPlayActivity : ComponentActivity() {
         CrashRecorder.install(this)
         languagePreferenceAtCreate = AppLocale.preference(this)
         com.shilapi.xcertplay.vehicle.VehicleIntegration.onAppOpened(applicationContext)
-        CarHotspotController.enable(applicationContext)
+        CarHotspotController.enableAsync(applicationContext) {
+            if (!isFinishing && !isDestroyed) syncHotspotState()
+        }
         WindowCompat.setDecorFitsSystemWindows(window, true)
         window.statusBarColor = BG; window.navigationBarColor = BG
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -735,11 +740,13 @@ class DiPlayActivity : ComponentActivity() {
     }
 
     private fun triggerCarHotspot() {
-        val accepted = CarHotspotController.enable(applicationContext)
-        toast(getString(if (accepted) R.string.hotspot_start_requested else R.string.hotspot_start_failed))
-        handler.postDelayed({
-            if (!isFinishing && !isDestroyed && page == "home") render()
-        }, 1_500)
+        toast(getString(R.string.hotspot_start_requested))
+        CarHotspotController.enableAsync(applicationContext) { ok ->
+            if (isFinishing || isDestroyed) return@enableAsync
+            if (!ok) toast(getString(R.string.hotspot_start_failed))
+            syncHotspotState()
+            if (page == "home") render()
+        }
     }
 
     private fun syncHotspotState() {
@@ -1264,18 +1271,16 @@ class DiPlayActivity : ComponentActivity() {
             return
         }
         if (wireless && carHotspotOff()) {
-            val enableRequested = CarHotspotController.enable(applicationContext)
-            val starting = CarHotspotController.isStartingOrEnabled(applicationContext)
+            waitingHotspotForConnect = true
+            CarHotspotController.enableAsync(applicationContext) {
+                if (!isFinishing && !isDestroyed) syncHotspotState()
+            }
             if (!carHotspotOff()) {
                 syncHotspotState()
-            } else if (enableRequested || starting) {
-                waitingHotspotForConnect = true
+            } else {
                 refreshStatus()
                 handler.removeCallbacks(hotspotWaitTimeout)
                 handler.postDelayed(hotspotWaitTimeout, HOTSPOT_WAIT_FALLBACK_MS)
-                return
-            } else {
-                carHotspotOffDialog()
                 return
             }
         }

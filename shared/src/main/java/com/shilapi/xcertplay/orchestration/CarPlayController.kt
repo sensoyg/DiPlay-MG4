@@ -1761,15 +1761,10 @@ class CarPlayController(
         if (hotspotMode == WirelessHotspotMode.MANUAL &&
             com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) == false
         ) {
-            if (com.shilapi.xcertplay.network.CarHotspotController.enable(appContext)) {
-                repeat(10) {
-                    if (isStaleWirelessRun(generation)) return@repeat
-                    if (com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) != false) {
-                        return@repeat
-                    }
-                    Thread.sleep(500L)
-                }
-            }
+            com.shilapi.xcertplay.network.CarHotspotController.ensureEnabledWithRecovery(
+                context = appContext,
+                isCancelled = { isStaleWirelessRun(generation) },
+            )
             if (com.shilapi.xcertplay.network.CarHotspotStatus.isEnabled(appContext) == false) {
                 throw IOException("The car hotspot is off. Turn it on in the car settings and connect again.")
             }
