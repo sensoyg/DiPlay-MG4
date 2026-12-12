@@ -506,6 +506,8 @@
     <string name="waiting_for_car_hotspot_to_turn_on">Waiting for the car hotspot to turn on…</string>
     <string name="mg4_auto_return_on_call">Return to CarPlay on phone calls</string>
     <string name="mg4_auto_return_on_call_description">Automatically brings CarPlay back to the front if the car\'s phone app opens on a call or stays open after hanging up.</string>
+    <string name="mg4_return_dashboard_on_call">Return to CarPlay Dashboard on active call</string>
+    <string name="mg4_return_dashboard_on_call_description">Experimental: sends a CarPlay Home press shortly after a call is answered to switch from the full-screen call view to Dashboard.</string>
     <string name="mg4_post_call_audio_recovery">Fix Bluetooth music after calls</string>
     <string name="mg4_post_call_audio_recovery_description">Clears lingering call audio routing and resumes Bluetooth music after a phone call ends.</string>
     <string name="refresh_bluetooth_audio">Refresh Bluetooth audio</string>

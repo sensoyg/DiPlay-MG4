@@ -25,11 +25,13 @@ internal class Mg4CallMonitorLogic(
     private val dialerInterceptDelayMs: Long = 600L,
     private val dialerInterceptCooldownMs: Long = 3_000L,
     private val postCallWindowMs: Long = 5_000L,
+    private val dashboardHomeDelayMs: Long = 1_200L,
 ) {
     data class Decision(
         val bringCarPlayToFront: Boolean = false,
         val recoverAudioAfterCall: Boolean = false,
         val wasMusicPlayingBeforeCall: Boolean = false,
+        val sendCarPlayHome: Boolean = false,
     )
 
     private var lastCarPlayForegroundMs = -1L
@@ -40,6 +42,8 @@ internal class Mg4CallMonitorLogic(
     private var dialerVisibleSinceMs = -1L
     private var lastBringToFrontMs = -1L
     private var postCallReturnUntilMs = -1L
+    private var callConnectedSinceMs = -1L
+    private var dashboardHomeSentForCall = false
 
     fun step(
         nowMs: Long,
@@ -49,6 +53,8 @@ internal class Mg4CallMonitorLogic(
         topPackage: String?,
         autoReturnEnabled: Boolean,
         autoAudioRecoveryEnabled: Boolean,
+        callConnected: Boolean = false,
+        dashboardOnCallEnabled: Boolean = false,
     ): Decision {
         if (carPlayForeground || topPackage == selfPackage) {
             lastCarPlayForegroundMs = nowMs
@@ -64,6 +70,7 @@ internal class Mg4CallMonitorLogic(
         var bringToFront = false
         var recoverAudio = false
         var preCallMusic = false
+        var sendHome = false
 
         if (!inCall && callActive) {
             inCall = true
@@ -72,6 +79,8 @@ internal class Mg4CallMonitorLogic(
             returnOnCall = autoReturnEnabled && (recentlyInCarPlay || isCarPhonePackage(topPackage))
             dialerVisibleSinceMs = -1L
             postCallReturnUntilMs = -1L
+            callConnectedSinceMs = -1L
+            dashboardHomeSentForCall = false
         }
 
         if (inCall && callActive) {
@@ -90,12 +99,27 @@ internal class Mg4CallMonitorLogic(
             } else {
                 dialerVisibleSinceMs = -1L
             }
-            return Decision(bringCarPlayToFront = bringToFront)
+
+            if (dashboardOnCallEnabled && callConnected && carPlayForeground && !dashboardHomeSentForCall) {
+                if (callConnectedSinceMs < 0L) {
+                    callConnectedSinceMs = nowMs
+                } else if (nowMs - callConnectedSinceMs >= dashboardHomeDelayMs) {
+                    sendHome = true
+                    dashboardHomeSentForCall = true
+                }
+            }
+
+            return Decision(
+                bringCarPlayToFront = bringToFront,
+                sendCarPlayHome = sendHome,
+            )
         }
 
         if (inCall && !callActive) {
             inCall = false
             dialerVisibleSinceMs = -1L
+            callConnectedSinceMs = -1L
+            dashboardHomeSentForCall = false
             recoverAudio = autoAudioRecoveryEnabled
             preCallMusic = wasMusicPlayingBeforeCall
             wasMusicPlayingBeforeCall = false
@@ -153,6 +177,8 @@ internal class Mg4CallMonitorLogic(
         dialerVisibleSinceMs = -1L
         lastBringToFrontMs = -1L
         postCallReturnUntilMs = -1L
+        callConnectedSinceMs = -1L
+        dashboardHomeSentForCall = false
     }
 
     companion object {
@@ -191,6 +217,7 @@ internal class Mg4CallAndAudioMonitor(
     private val isSessionActive: () -> Boolean,
     private val isHostResumed: () -> Boolean,
     private val log: (String) -> Unit,
+    private val sendCarPlayHome: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
@@ -201,6 +228,7 @@ internal class Mg4CallAndAudioMonitor(
     private var running = false
     @Volatile private var scoAudioActive = false
     @Volatile private var hfpClientCallHint = false
+    @Volatile private var hfpClientCallConnectedHint = false
     @Volatile private var headsetClientProxy: BluetoothProfile? = null
 
     private val headsetClientListener = object : BluetoothProfile.ServiceListener {
@@ -243,6 +271,7 @@ internal class Mg4CallAndAudioMonitor(
                         runCatching { it.javaClass.getMethod("getState").invoke(it) as? Int }.getOrNull()
                     }
                     hfpClientCallHint = state != null && state in 0..5
+                    hfpClientCallConnectedHint = state == 0
                     pollOnce()
                 }
             }
@@ -263,6 +292,7 @@ internal class Mg4CallAndAudioMonitor(
         logic.reset()
         scoAudioActive = false
         hfpClientCallHint = false
+        hfpClientCallConnectedHint = false
         val filter = IntentFilter().apply {
             addAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED)
             addAction(ACTION_HFP_CLIENT_AUDIO_STATE_CHANGED)
@@ -291,6 +321,7 @@ internal class Mg4CallAndAudioMonitor(
         }
         headsetClientProxy = null
         hfpClientCallHint = false
+        hfpClientCallConnectedHint = false
         logic.reset()
     }
 
@@ -316,11 +347,16 @@ internal class Mg4CallAndAudioMonitor(
         if (!running || !isSessionActive()) return
         val audio = appContext.getSystemService(AudioManager::class.java)
         val mode = audio?.mode ?: AudioManager.MODE_NORMAL
-        val hfpClientActive = hasActiveHfpClientCall()
+        val (hfpClientActive, hfpClientConnected) = activeHfpClientCallState()
         val callActive = scoAudioActive ||
             hfpClientActive ||
             hfpClientCallHint ||
             mode == AudioManager.MODE_RINGTONE ||
+            mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION
+        val callConnected = scoAudioActive ||
+            hfpClientConnected ||
+            hfpClientCallConnectedHint ||
             mode == AudioManager.MODE_IN_CALL ||
             mode == AudioManager.MODE_IN_COMMUNICATION
         val musicActive = audio?.isMusicActive == true ||
@@ -334,10 +370,16 @@ internal class Mg4CallAndAudioMonitor(
             topPackage = topPkg,
             autoReturnEnabled = AirPlayPersistence.loadAutoReturnOnCallEnabled(appContext),
             autoAudioRecoveryEnabled = AirPlayPersistence.loadPostCallAudioRecoveryEnabled(appContext),
+            callConnected = callConnected,
+            dashboardOnCallEnabled = AirPlayPersistence.loadReturnDashboardOnCallEnabled(appContext),
         )
         if (decision.bringCarPlayToFront) {
             log("Returning CarPlay to front after phone UI (top=$topPkg mode=$mode call=$callActive)")
             bringCarPlayToFront()
+        }
+        if (decision.sendCarPlayHome) {
+            log("Active call detected; sending CarPlay Home to return to Dashboard")
+            worker.execute { runCatching { sendCarPlayHome() } }
         }
         if (decision.recoverAudioAfterCall) {
             val wasPlaying = decision.wasMusicPlayingBeforeCall
@@ -399,24 +441,28 @@ internal class Mg4CallAndAudioMonitor(
             ?: BluetoothAdapter.getDefaultAdapter()
     }.getOrNull()
 
-    private fun hasActiveHfpClientCall(): Boolean {
-        val proxy = headsetClientProxy ?: return false
+    private fun activeHfpClientCallState(): Pair<Boolean, Boolean> {
+        val proxy = headsetClientProxy ?: return false to false
         return runCatching {
-            val adapter = bluetoothAdapter() ?: return false
+            val adapter = bluetoothAdapter() ?: return false to false
             val devices = proxy.connectedDevices
             val getCurrentCalls = proxy.javaClass.getMethod(
                 "getCurrentCalls",
                 android.bluetooth.BluetoothDevice::class.java,
             )
             val targets = if (devices.isNotEmpty()) devices else adapter.bondedDevices.orEmpty().toList()
-            targets.any { device ->
-                val calls = getCurrentCalls.invoke(proxy, device) as? List<*> ?: return@any false
-                calls.any { call ->
-                    val state = call?.javaClass?.getMethod("getState")?.invoke(call) as? Int
-                    state != null && state in 0..5
+            var anyActive = false
+            var anyConnected = false
+            for (device in targets) {
+                val calls = getCurrentCalls.invoke(proxy, device) as? List<*> ?: continue
+                for (call in calls) {
+                    val state = call?.javaClass?.getMethod("getState")?.invoke(call) as? Int ?: continue
+                    if (state in 0..5) anyActive = true
+                    if (state == 0) anyConnected = true
                 }
             }
-        }.getOrDefault(false)
+            anyActive to anyConnected
+        }.getOrDefault(false to false)
     }
 
     private companion object {

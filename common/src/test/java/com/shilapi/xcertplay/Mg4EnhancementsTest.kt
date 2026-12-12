@@ -187,4 +187,65 @@ class Mg4EnhancementsTest {
         assertTrue(Mg4CallMonitorLogic.isCarPhonePackage("com.saicmotor.hmi.phone"))
         assertFalse(Mg4CallMonitorLogic.isCarPhonePackage("com.saicmotor.hmi.launcher"))
     }
+
+    @Test
+    fun callMonitorSendsCarPlayHomeOnceWhenCallConnects() {
+        val self = "com.shihab.diplay"
+        val logic = Mg4CallMonitorLogic(selfPackage = self)
+
+        // Incoming ring: callActive=true, callConnected=false -> must not send Home yet.
+        var step = logic.step(
+            nowMs = 1_000L,
+            callActive = true,
+            musicActive = false,
+            carPlayForeground = true,
+            topPackage = self,
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+            callConnected = false,
+            dashboardOnCallEnabled = true,
+        )
+        assertFalse(step.sendCarPlayHome)
+
+        // Call answered: callConnected=true -> wait 1.2s before sending Home.
+        step = logic.step(
+            nowMs = 2_000L,
+            callActive = true,
+            musicActive = false,
+            carPlayForeground = true,
+            topPackage = self,
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+            callConnected = true,
+            dashboardOnCallEnabled = true,
+        )
+        assertFalse(step.sendCarPlayHome)
+
+        step = logic.step(
+            nowMs = 3_300L,
+            callActive = true,
+            musicActive = false,
+            carPlayForeground = true,
+            topPackage = self,
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+            callConnected = true,
+            dashboardOnCallEnabled = true,
+        )
+        assertTrue(step.sendCarPlayHome)
+
+        // Subsequent polls during the same call must not send Home again.
+        step = logic.step(
+            nowMs = 5_000L,
+            callActive = true,
+            musicActive = false,
+            carPlayForeground = true,
+            topPackage = self,
+            autoReturnEnabled = true,
+            autoAudioRecoveryEnabled = true,
+            callConnected = true,
+            dashboardOnCallEnabled = true,
+        )
+        assertFalse(step.sendCarPlayHome)
+    }
 }

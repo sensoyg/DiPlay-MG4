@@ -453,6 +453,11 @@ class DiPlayActivity : ComponentActivity() {
                 AirPlayPersistence.loadAutoReturnOnCallEnabled(this)) { enabled ->
                 AirPlayPersistence.saveAutoReturnOnCallEnabled(this, enabled)
             }
+            toggle(card, getString(R.string.mg4_return_dashboard_on_call),
+                getString(R.string.mg4_return_dashboard_on_call_description),
+                AirPlayPersistence.loadReturnDashboardOnCallEnabled(this)) { enabled ->
+                AirPlayPersistence.saveReturnDashboardOnCallEnabled(this, enabled)
+            }
             toggle(card, getString(R.string.mg4_post_call_audio_recovery),
                 getString(R.string.mg4_post_call_audio_recovery_description),
                 AirPlayPersistence.loadPostCallAudioRecoveryEnabled(this)) { enabled ->

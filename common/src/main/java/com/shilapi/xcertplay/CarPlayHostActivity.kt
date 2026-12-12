@@ -459,6 +459,9 @@ class CarPlayHostActivity : ComponentActivity() {
             isSessionActive = { CarPlayBackgroundSession.active && !shuttingDown.get() },
             isHostResumed = { hostResumed },
             log = { message -> runOnUiThread { appendLog(message) } },
+            sendCarPlayHome = {
+                activeAirPlaySession?.sendKnob(com.shilapi.xcertplay.airplay.AirPlayKnobState(home = true))
+            },
         )
         registerHotspotReceiver()
         val reusedBackgroundSession = adoptBackgroundSession()
