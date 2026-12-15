@@ -227,8 +227,12 @@ object CarHotspotController {
         return hotspotIsStarting(wifi)
     }
 
+    private val getWifiApStateMethod by lazy {
+        runCatching { WifiManager::class.java.getMethod("getWifiApState") }.getOrNull()
+    }
+
     private fun getWifiApState(wifi: WifiManager): Int? = runCatching {
-        WifiManager::class.java.getMethod("getWifiApState").invoke(wifi) as Int
+        getWifiApStateMethod?.invoke(wifi) as? Int
     }.getOrNull()
 
     private fun hotspotIsStarting(wifi: WifiManager): Boolean {

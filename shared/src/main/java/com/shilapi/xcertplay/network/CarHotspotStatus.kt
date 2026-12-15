@@ -13,6 +13,13 @@ import java.io.File
 object CarHotspotStatus {
     private const val WIFI_AP_STATE_ENABLED = 13
 
+    private val getWifiApStateMethod by lazy {
+        runCatching { WifiManager::class.java.getMethod("getWifiApState") }.getOrNull()
+    }
+    private val isWifiApEnabledMethod by lazy {
+        runCatching { WifiManager::class.java.getMethod("isWifiApEnabled") }.getOrNull()
+    }
+
     /**
      * True/false from the Wi-Fi AP state, or null when the firmware hides it (then callers must
      * not block the connection). Interface flags are not used: BYD keeps wlan1 up with an address
@@ -20,11 +27,13 @@ object CarHotspotStatus {
      */
     fun isEnabled(context: Context): Boolean? {
         val wifi = context.applicationContext.getSystemService(WifiManager::class.java) ?: return null
-        return runCatching {
-            WifiManager::class.java.getMethod("getWifiApState").invoke(wifi) as Int == WIFI_AP_STATE_ENABLED
-        }.recoverCatching {
-            WifiManager::class.java.getMethod("isWifiApEnabled").invoke(wifi) as Boolean
-        }.getOrNull()
+        getWifiApStateMethod?.let { method ->
+            runCatching { return (method.invoke(wifi) as Int) == WIFI_AP_STATE_ENABLED }
+        }
+        isWifiApEnabledMethod?.let { method ->
+            runCatching { return method.invoke(wifi) as Boolean }
+        }
+        return null
     }
 
     /**

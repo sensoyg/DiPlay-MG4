@@ -457,22 +457,28 @@ internal class Mg4CallAndAudioMonitor(
             ?: BluetoothAdapter.getDefaultAdapter()
     }.getOrNull()
 
+    @Volatile private var cachedGetCurrentCallsMethod: java.lang.reflect.Method? = null
+    @Volatile private var cachedCallGetStateMethod: java.lang.reflect.Method? = null
+
     private fun activeHfpClientCallState(): Pair<Boolean, Boolean> {
         val proxy = headsetClientProxy ?: return false to false
         return runCatching {
             val adapter = bluetoothAdapter() ?: return false to false
             val devices = proxy.connectedDevices
-            val getCurrentCalls = proxy.javaClass.getMethod(
+            val getCurrentCalls = cachedGetCurrentCallsMethod ?: proxy.javaClass.getMethod(
                 "getCurrentCalls",
                 android.bluetooth.BluetoothDevice::class.java,
-            )
+            ).also { cachedGetCurrentCallsMethod = it }
             val targets = if (devices.isNotEmpty()) devices else adapter.bondedDevices.orEmpty().toList()
             var anyActive = false
             var anyConnected = false
             for (device in targets) {
                 val calls = getCurrentCalls.invoke(proxy, device) as? List<*> ?: continue
                 for (call in calls) {
-                    val state = call?.javaClass?.getMethod("getState")?.invoke(call) as? Int ?: continue
+                    if (call == null) continue
+                    val getState = cachedCallGetStateMethod ?: call.javaClass.getMethod("getState")
+                        .also { cachedCallGetStateMethod = it }
+                    val state = getState.invoke(call) as? Int ?: continue
                     if (state in 0..5) anyActive = true
                     if (state == 0) anyConnected = true
                 }

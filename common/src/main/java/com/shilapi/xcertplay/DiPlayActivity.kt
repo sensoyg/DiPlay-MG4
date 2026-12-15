@@ -93,7 +93,7 @@ class DiPlayActivity : ComponentActivity() {
         override fun run() {
             syncHotspotState()
             refreshStatus()
-            handler.postDelayed(this, 1000)
+            handler.postDelayed(this, if (waitingHotspotForConnect) 1_000L else 2_500L)
         }
     }
     private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
