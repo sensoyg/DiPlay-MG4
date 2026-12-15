@@ -10,7 +10,7 @@ class CarPlayCallStatusTest {
     fun parsesCallStateUpdatesForRingingActiveAndDisconnected() {
         val tracker = CarPlayCallStatus()
 
-        val ringing = Iap2Messages.opaque(CarPlayCallStatus.CALL_STATE_UPDATE) {
+        val ringing = Iap2Messages.buildRaw(CarPlayCallStatus.CALL_STATE_UPDATE) {
             u8(2, 2)
         }
         assertEquals(
@@ -19,7 +19,7 @@ class CarPlayCallStatusTest {
         )
         assertNull(tracker.accept(ringing))
 
-        val active = Iap2Messages.opaque(CarPlayCallStatus.CALL_STATE_UPDATE) {
+        val active = Iap2Messages.buildRaw(CarPlayCallStatus.CALL_STATE_UPDATE) {
             u8(2, 4)
         }
         assertEquals(
@@ -27,7 +27,7 @@ class CarPlayCallStatusTest {
             tracker.accept(active),
         )
 
-        val disconnected = Iap2Messages.opaque(CarPlayCallStatus.CALL_STATE_UPDATE) {
+        val disconnected = Iap2Messages.buildRaw(CarPlayCallStatus.CALL_STATE_UPDATE) {
             u8(2, 0)
         }
         assertEquals(
