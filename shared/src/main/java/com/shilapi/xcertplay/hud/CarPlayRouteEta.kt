@@ -20,7 +20,7 @@ class CarPlayRouteEtaTracker(nanoTime: () -> Long = System::nanoTime) {
         private set
 
     fun accept(frame: Iap2Frame): Pair<Boolean, CarPlayRouteSummary?> {
-        val change = route.accept(frame.messageId, frame.body)
+        val change = route.accept(frame.messageId, frame.payload)
         if (change == BydHudRouteChange.NONE) return false to current
         val next = if (change == BydHudRouteChange.CLEAR) {
             null
