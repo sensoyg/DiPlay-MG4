@@ -65,6 +65,10 @@ object CarHotspotController {
 
         // Some MG Android 9 builds expose the old WifiManager API but reject callers at
         // runtime. Their system tethering service remains available to platform apps.
+        return startTetheringDirectly(context)
+    }
+
+    private fun startTetheringDirectly(context: Context): Boolean {
         val connectivity = context.applicationContext
             .getSystemService(ConnectivityManager::class.java) ?: return false
         return runCatching {
@@ -130,9 +134,10 @@ object CarHotspotController {
         }
     }
 
+    @Suppress("DEPRECATION")
     fun ensureEnabledWithRecovery(
         context: Context,
-        maxAttempts: Int = 3,
+        maxAttempts: Int = 5,
         isCancelled: () -> Boolean = { false },
     ): Boolean = synchronized(recoveryLock) {
         val app = context.applicationContext
@@ -155,10 +160,19 @@ object CarHotspotController {
                 Log.w(TAG, "MG hotspot in state=$currentState on attempt=$attempt; resetting before retry")
                 stop(app)
                 waitUntilNotDisablingOrFailed(wifi, timeoutMs = 1_500L, isCancelled = isCancelled)
+                if (wifi.isWifiEnabled || wifi.wifiState == WifiManager.WIFI_STATE_ENABLING) {
+                    Log.i(TAG, "Disabling Wi-Fi STA client before retrying MG hotspot")
+                    runCatching { wifi.setWifiEnabled(false) }
+                    waitUntilWifiClientDisabled(wifi, timeoutMs = 1_500L, isCancelled = isCancelled)
+                }
             }
 
             if (isCancelled()) return false
-            enable(app)
+            if (attempt >= 2) {
+                if (!startTetheringDirectly(app)) enable(app)
+            } else {
+                enable(app)
+            }
             if (waitForHotspotState(wifi, timeoutMs = 3_500L, isCancelled = isCancelled)) {
                 return true
             }
@@ -190,10 +204,19 @@ object CarHotspotController {
             val service = serviceField.get(connectivity) ?: return@runCatching false
             val method = service.javaClass.methods.firstOrNull { candidate ->
                 candidate.name == "stopTethering" &&
-                    candidate.parameterTypes.size == 1 &&
-                    candidate.parameterTypes[0] == Int::class.javaPrimitiveType
+                    candidate.parameterTypes.isNotEmpty() &&
+                    candidate.parameterTypes.all { type ->
+                        type == Int::class.javaPrimitiveType || type == String::class.java
+                    }
             } ?: return@runCatching false
-            method.invoke(service, TETHERING_WIFI)
+            val arguments = method.parameterTypes.map { type ->
+                when (type) {
+                    Int::class.javaPrimitiveType -> TETHERING_WIFI
+                    String::class.java -> app.packageName
+                    else -> error("Unsupported stopTethering argument ${type.name}")
+                }
+            }.toTypedArray()
+            method.invoke(service, *arguments)
             true
         }.getOrDefault(false)
         return legacyStopped || tetherStopped
@@ -243,6 +266,23 @@ object CarHotspotController {
             if (isCancelled()) return
             val state = getWifiApState(wifi)
             if (state == WIFI_AP_STATE_DISABLED || state == WIFI_AP_STATE_ENABLED) return
+            try {
+                Thread.sleep(200L)
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
+    }
+
+    private fun waitUntilWifiClientDisabled(
+        wifi: WifiManager,
+        timeoutMs: Long,
+        isCancelled: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (isCancelled()) return
+            if (!wifi.isWifiEnabled && wifi.wifiState == WifiManager.WIFI_STATE_DISABLED) return
             try {
                 Thread.sleep(200L)
             } catch (_: InterruptedException) {
