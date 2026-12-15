@@ -207,12 +207,16 @@ class CarPlayController(
     private var clusterUiShown = true
     private val playbackStatus = com.shilapi.xcertplay.media.CarPlayPlaybackStatus()
     private val callStatus = com.shilapi.xcertplay.media.CarPlayCallStatus()
+    private val routeEta = com.shilapi.xcertplay.hud.CarPlayRouteEtaTracker()
 
     /** Told when the iPhone starts or stops playing media; may run on any thread. */
     @Volatile var playbackListener: ((Boolean) -> Unit)? = null
 
     /** Told when the iPhone reports call state updates; may run on any thread. */
     @Volatile var callListener: ((com.shilapi.xcertplay.media.CarPlayCallStatus.State) -> Unit)? = null
+
+    /** Told when the iPhone updates active route ETA/distance; may run on any thread. */
+    @Volatile var routeListener: ((com.shilapi.xcertplay.hud.CarPlayRouteSummary?) -> Unit)? = null
 
     /** Video in car; set before [start] to offer it to the iPhone (with AirPlayConfig.videoInCar). */
     @Volatile var videoListener: CarPlayVideoListener? = null
@@ -280,6 +284,8 @@ class CarPlayController(
                 videoListener?.onVideoSessionEnded()
                 synchronized(playbackStatus) { playbackStatus.clear() }?.let { playing -> playbackListener?.invoke(playing) }
                 synchronized(callStatus) { callStatus.clear() }?.let { state -> callListener?.invoke(state) }
+                val hadRoute = synchronized(routeEta) { routeEta.current != null && routeEta.clear() == null }
+                if (hadRoute) routeListener?.invoke(null)
             }
             debugLog("AirPlay session ended peer=${session.host}")
             uiListener?.onSessionEnded(session)
@@ -521,6 +527,8 @@ class CarPlayController(
         if (bydOutputsEnabled) BydNavigationOutputs.onFrame(frame)
         synchronized(playbackStatus) { playbackStatus.accept(frame) }?.let { playing -> playbackListener?.invoke(playing) }
         synchronized(callStatus) { callStatus.accept(frame) }?.let { state -> callListener?.invoke(state) }
+        val (etaChanged, etaSummary) = synchronized(routeEta) { routeEta.accept(frame) }
+        if (etaChanged) routeListener?.invoke(etaSummary)
     }
 
     private fun startMfi() {

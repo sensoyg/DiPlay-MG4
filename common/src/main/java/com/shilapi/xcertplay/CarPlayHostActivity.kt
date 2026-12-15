@@ -3226,6 +3226,9 @@ class CarPlayHostActivity : ComponentActivity() {
         snapshot.controller.callListener = { state ->
             callAndAudioMonitor?.onCarPlayCallState(active = state.active, connected = state.connected)
         }
+        snapshot.controller.routeListener = { summary ->
+            mg4ClusterOverlay?.updateRouteSummary(summary)
+        }
         snapshot.sink.setScreenStreamActiveChangedListener { type, active ->
             onScreenStreamStateChanged(restartGeneration, type, active)
         }
@@ -3323,6 +3326,9 @@ class CarPlayHostActivity : ComponentActivity() {
         controller = next
         next.callListener = { state ->
             callAndAudioMonitor?.onCarPlayCallState(active = state.active, connected = state.connected)
+        }
+        next.routeListener = { summary ->
+            mg4ClusterOverlay?.updateRouteSummary(summary)
         }
         armStartupWatchdog()
         CarPlayMediaKeys.attach(this, next)

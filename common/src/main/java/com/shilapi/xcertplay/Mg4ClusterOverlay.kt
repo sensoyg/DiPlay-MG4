@@ -8,12 +8,15 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.SurfaceTexture
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.Surface
@@ -21,15 +24,21 @@ import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.TextView
 import com.shilapi.xcertplay.airplay.AirPlayDisplayConfig
 import com.shilapi.xcertplay.airplay.AirPlayInsets
 import com.shilapi.xcertplay.airplay.CarPlayClusterDisplay
+import com.shilapi.xcertplay.hud.CarPlayRouteSummary
 import com.shilapi.xcertplay.vehicle.Mg4SaicSignals
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
-/** Pure toggle logic for hiding/showing the MG4 cluster map on steering-wheel long press. */
+/** Pure toggle logic for hiding/showing the MG4 cluster map on steering-wheel center long press. */
 internal class Mg4ClusterToggleLogic(
     private val cooldownMs: Long = 800L,
 ) {
@@ -45,7 +54,7 @@ internal class Mg4ClusterToggleLogic(
         currentTab: Int?,
         nowMs: Long,
     ): Boolean {
-        if (keyCode != KEY_UP && keyCode != KEY_DOWN) return false
+        if (keyCode != KEY_CENTER) return false
         if (!isLongPress || !isDown) return false
         if (swcMode != null && swcMode != SWC_MODE_CLUSTER) return false
         if (currentTab != null && currentTab != TAB_NAVIGATION) return false
@@ -56,8 +65,7 @@ internal class Mg4ClusterToggleLogic(
     }
 
     companion object {
-        const val KEY_UP = 297
-        const val KEY_DOWN = 298
+        const val KEY_CENTER = 301
         const val SWC_MODE_CLUSTER = 1
         const val TAB_NAVIGATION = 1
     }
@@ -66,8 +74,8 @@ internal class Mg4ClusterToggleLogic(
 /**
  * Projects CarPlay's secondary cluster stream (`STREAM_TYPE_ALT_SCREEN`) into the 260×260 px
  * central window of the MG4 DBI68/SWI68/SWI133 instrument cluster (`Display #1`, 800×480),
- * following the steering-wheel Navigation tab (`1`). Long-pressing Up/Down in Window mode
- * toggles map visibility so MG4Control modules underneath can be viewed.
+ * following the steering-wheel Navigation tab (`1`). Long-pressing the center joystick button (301)
+ * in Window mode toggles map visibility so MG4Control modules underneath can be viewed.
  */
 internal class Mg4ClusterOverlay(
     context: Context,
@@ -82,12 +90,14 @@ internal class Mg4ClusterOverlay(
     private var tabExecutor: ScheduledExecutorService? = null
     private var windowManager: WindowManager? = null
     private var rootView: FrameLayout? = null
+    private var etaView: TextView? = null
     private var hardkeyRegistered = false
     var outputSurface: Surface? = null
         private set
 
     @Volatile private var streamActive = false
     @Volatile private var lastTab: Int? = null
+    @Volatile private var currentRoute: CarPlayRouteSummary? = null
     private var dismissed = false
 
     private val hardkeyReceiver = object : BroadcastReceiver() {
@@ -98,7 +108,7 @@ internal class Mg4ClusterOverlay(
                 ?: intent.getIntExtra("keycode", -1).takeIf { it >= 0 }
                 ?: intent.getIntExtra("keyCode", -1).takeIf { it >= 0 }
                 ?: return
-            if (keyCode != Mg4ClusterToggleLogic.KEY_UP && keyCode != Mg4ClusterToggleLogic.KEY_DOWN) return
+            if (keyCode != Mg4ClusterToggleLogic.KEY_CENTER) return
             val isDown = intent.getBooleanExtra("android.intent.extra.hardkey.down", false) ||
                 intent.getBooleanExtra("down", false)
             val isLong = intent.getBooleanExtra("android.intent.extra.hardkey.longpress", false) ||
@@ -154,10 +164,30 @@ internal class Mg4ClusterOverlay(
                 }
             }
         }
+        val etaLabel = TextView(displayContext).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 15f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(12, 4, 12, 4)
+            background = GradientDrawable().apply {
+                setColor(Color.argb(210, 12, 18, 26))
+                cornerRadius = 14f
+            }
+            visibility = View.GONE
+        }
+        val etaParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        ).apply {
+            bottomMargin = 6
+        }
         val root = FrameLayout(displayContext).apply {
             setBackgroundColor(Color.BLACK)
             visibility = View.GONE
             addView(textureView, FrameLayout.LayoutParams(place.side, place.side))
+            addView(etaLabel, etaParams)
         }
         val params = WindowManager.LayoutParams(
             place.side,
@@ -177,8 +207,10 @@ internal class Mg4ClusterOverlay(
             wm.addView(root, params)
             windowManager = wm
             rootView = root
+            etaView = etaLabel
             registerHardkeyReceiver()
             startTabPolling()
+            updateEtaView()
             updateVisibility()
             Log.i(TAG, "MG4 cluster overlay attached display=${display.displayId} place=$place")
             true
@@ -193,6 +225,12 @@ internal class Mg4ClusterOverlay(
         mainHandler.post { updateVisibility() }
     }
 
+    fun updateRouteSummary(summary: CarPlayRouteSummary?) {
+        if (currentRoute == summary) return
+        currentRoute = summary
+        mainHandler.post { updateEtaView() }
+    }
+
     fun dismiss() {
         if (dismissed) return
         dismissed = true
@@ -204,12 +242,24 @@ internal class Mg4ClusterOverlay(
             runCatching { windowManager?.removeViewImmediate(view) }
         }
         rootView = null
+        etaView = null
         windowManager = null
         outputSurface?.let { surface ->
             onSurface(null)
             runCatching { surface.release() }
         }
         outputSurface = null
+    }
+
+    private fun updateEtaView() {
+        val view = etaView ?: return
+        val text = formatEtaText(currentRoute, System.currentTimeMillis())
+        if (text == null) {
+            view.visibility = View.GONE
+        } else {
+            view.text = text
+            view.visibility = View.VISIBLE
+        }
     }
 
     private fun registerHardkeyReceiver() {
@@ -316,6 +366,25 @@ internal class Mg4ClusterOverlay(
         fun sizeOf(display: Display): Point = Point().also {
             @Suppress("DEPRECATION")
             display.getRealSize(it)
+        }
+
+        fun formatEtaText(summary: CarPlayRouteSummary?, nowWallMs: Long): String? {
+            if (summary == null || !summary.hasEta) return null
+            val etaMs = when {
+                summary.arrivalEpochSeconds != null && summary.arrivalEpochSeconds!! > 0L ->
+                    summary.arrivalEpochSeconds!! * 1_000L
+                summary.remainingSeconds != null && summary.remainingSeconds!! > 0L ->
+                    nowWallMs + summary.remainingSeconds!! * 1_000L
+                else -> return null
+            }
+            val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(etaMs))
+            val meters = summary.remainingMeters?.takeIf { it > 0L } ?: return timeStr
+            val distStr = when {
+                meters < 1_000L -> "$meters m"
+                meters < 10_000L -> String.format(Locale.US, "%.1f km", meters / 1_000.0)
+                else -> "${(meters / 1_000.0).roundToInt()} km"
+            }
+            return "$timeStr · $distStr"
         }
 
         private fun displayType(display: Display): Int? = runCatching {

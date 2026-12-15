@@ -265,24 +265,42 @@ class Mg4EnhancementsTest {
         val logic = Mg4ClusterToggleLogic()
         assertFalse(logic.userHidden)
 
-        // Short press must leave map visibility alone (handled by MG4Control).
-        assertFalse(logic.onHardkey(298, isDown = true, isLongPress = false, swcMode = 1, currentTab = 1, nowMs = 1_000L))
+        // Short press on center button (301) must not toggle map visibility.
+        assertFalse(logic.onHardkey(301, isDown = true, isLongPress = false, swcMode = 1, currentTab = 1, nowMs = 1_000L))
+        assertFalse(logic.userHidden)
+
+        // Up/Down keys (297/298) must not toggle map visibility.
+        assertFalse(logic.onHardkey(298, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 1_500L))
         assertFalse(logic.userHidden)
 
         // Media mode (0) must not toggle cluster map.
-        assertFalse(logic.onHardkey(297, isDown = true, isLongPress = true, swcMode = 0, currentTab = 1, nowMs = 2_000L))
+        assertFalse(logic.onHardkey(301, isDown = true, isLongPress = true, swcMode = 0, currentTab = 1, nowMs = 2_000L))
         assertFalse(logic.userHidden)
 
-        // Long press in Window/Cluster mode (1) on Navigation tab (1) hides map.
-        assertTrue(logic.onHardkey(298, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 3_000L))
+        // Long press on center button (301) in Window/Cluster mode (1) on Navigation tab (1) hides map.
+        assertTrue(logic.onHardkey(301, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 3_000L))
         assertTrue(logic.userHidden)
 
         // Cooldown prevents duplicate longpress events from immediately flipping back.
-        assertFalse(logic.onHardkey(298, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 3_200L))
+        assertFalse(logic.onHardkey(301, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 3_200L))
         assertTrue(logic.userHidden)
 
         // Another long press after cooldown brings map back.
-        assertTrue(logic.onHardkey(297, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 5_000L))
+        assertTrue(logic.onHardkey(301, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 5_000L))
         assertFalse(logic.userHidden)
+    }
+
+    @Test
+    fun mg4ClusterOverlayFormatsEtaAndDistance() {
+        assertNull(Mg4ClusterOverlay.formatEtaText(null, nowWallMs = 1_000_000L))
+        val formatted = Mg4ClusterOverlay.formatEtaText(
+            com.shilapi.xcertplay.hud.CarPlayRouteSummary(
+                remainingSeconds = 600L,
+                remainingMeters = 12_400L,
+            ),
+            nowWallMs = 1_700_000_000_000L,
+        )
+        assertNotNull(formatted)
+        assertTrue(formatted!!.contains("· 12 km"))
     }
 }
