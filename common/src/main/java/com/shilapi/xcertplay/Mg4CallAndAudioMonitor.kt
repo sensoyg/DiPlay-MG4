@@ -229,7 +229,17 @@ internal class Mg4CallAndAudioMonitor(
     @Volatile private var scoAudioActive = false
     @Volatile private var hfpClientCallHint = false
     @Volatile private var hfpClientCallConnectedHint = false
+    @Volatile private var carPlayCallActive = false
+    @Volatile private var carPlayCallConnected = false
     @Volatile private var headsetClientProxy: BluetoothProfile? = null
+
+    fun onCarPlayCallState(active: Boolean, connected: Boolean) {
+        if (carPlayCallActive == active && carPlayCallConnected == connected) return
+        carPlayCallActive = active
+        carPlayCallConnected = connected
+        log("CarPlay iAP2 call state changed active=$active connected=$connected")
+        if (running) handler.post { pollOnce() }
+    }
 
     private val headsetClientListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
@@ -293,6 +303,8 @@ internal class Mg4CallAndAudioMonitor(
         scoAudioActive = false
         hfpClientCallHint = false
         hfpClientCallConnectedHint = false
+        carPlayCallActive = false
+        carPlayCallConnected = false
         val filter = IntentFilter().apply {
             addAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED)
             addAction(ACTION_HFP_CLIENT_AUDIO_STATE_CHANGED)
@@ -322,6 +334,8 @@ internal class Mg4CallAndAudioMonitor(
         headsetClientProxy = null
         hfpClientCallHint = false
         hfpClientCallConnectedHint = false
+        carPlayCallActive = false
+        carPlayCallConnected = false
         logic.reset()
     }
 
@@ -348,13 +362,15 @@ internal class Mg4CallAndAudioMonitor(
         val audio = appContext.getSystemService(AudioManager::class.java)
         val mode = audio?.mode ?: AudioManager.MODE_NORMAL
         val (hfpClientActive, hfpClientConnected) = activeHfpClientCallState()
-        val callActive = scoAudioActive ||
+        val callActive = carPlayCallActive ||
+            scoAudioActive ||
             hfpClientActive ||
             hfpClientCallHint ||
             mode == AudioManager.MODE_RINGTONE ||
             mode == AudioManager.MODE_IN_CALL ||
             mode == AudioManager.MODE_IN_COMMUNICATION
-        val callConnected = scoAudioActive ||
+        val callConnected = carPlayCallConnected ||
+            scoAudioActive ||
             hfpClientConnected ||
             hfpClientCallConnectedHint ||
             mode == AudioManager.MODE_IN_CALL ||

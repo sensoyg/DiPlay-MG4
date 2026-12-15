@@ -206,9 +206,13 @@ class CarPlayController(
     private var clusterUiStream: Pair<AirPlaySession, Int>? = null
     private var clusterUiShown = true
     private val playbackStatus = com.shilapi.xcertplay.media.CarPlayPlaybackStatus()
+    private val callStatus = com.shilapi.xcertplay.media.CarPlayCallStatus()
 
     /** Told when the iPhone starts or stops playing media; may run on any thread. */
     @Volatile var playbackListener: ((Boolean) -> Unit)? = null
+
+    /** Told when the iPhone reports call state updates; may run on any thread. */
+    @Volatile var callListener: ((com.shilapi.xcertplay.media.CarPlayCallStatus.State) -> Unit)? = null
 
     /** Video in car; set before [start] to offer it to the iPhone (with AirPlayConfig.videoInCar). */
     @Volatile var videoListener: CarPlayVideoListener? = null
@@ -275,6 +279,7 @@ class CarPlayController(
                 if (bydOutputsEnabled) BydNavigationOutputs.endNow()
                 videoListener?.onVideoSessionEnded()
                 synchronized(playbackStatus) { playbackStatus.clear() }?.let { playing -> playbackListener?.invoke(playing) }
+                synchronized(callStatus) { callStatus.clear() }?.let { state -> callListener?.invoke(state) }
             }
             debugLog("AirPlay session ended peer=${session.host}")
             uiListener?.onSessionEnded(session)
@@ -515,6 +520,7 @@ class CarPlayController(
     private fun onRouteFrame(frame: com.shilapi.xcertplay.iap2.wire.Iap2Frame) {
         if (bydOutputsEnabled) BydNavigationOutputs.onFrame(frame)
         synchronized(playbackStatus) { playbackStatus.accept(frame) }?.let { playing -> playbackListener?.invoke(playing) }
+        synchronized(callStatus) { callStatus.accept(frame) }?.let { state -> callListener?.invoke(state) }
     }
 
     private fun startMfi() {

@@ -3181,6 +3181,9 @@ class CarPlayHostActivity : ComponentActivity() {
             createSessionListener(generation),
             createStatusReporter(generation),
         )
+        snapshot.controller.callListener = { state ->
+            callAndAudioMonitor?.onCarPlayCallState(active = state.active, connected = state.connected)
+        }
         snapshot.sink.setScreenStreamActiveChangedListener { type, active ->
             onScreenStreamStateChanged(restartGeneration, type, active)
         }
@@ -3276,6 +3279,9 @@ class CarPlayHostActivity : ComponentActivity() {
             },
         )
         controller = next
+        next.callListener = { state ->
+            callAndAudioMonitor?.onCarPlayCallState(active = state.active, connected = state.connected)
+        }
         armStartupWatchdog()
         CarPlayMediaKeys.attach(this, next)
         if (airPlayConfig.videoInCar) CarPlayVideo.attach(this, next)
