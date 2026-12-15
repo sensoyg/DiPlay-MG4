@@ -74,6 +74,7 @@ object AirPlayPersistence {
     private const val KEY_NIGHT_MODE_PREF = "carplay_night_mode_pref"
     private const val KEY_AUTO_RETURN_ON_CALL = "mg4_auto_return_on_call"
     private const val KEY_RETURN_DASHBOARD_ON_CALL = "mg4_return_dashboard_on_call"
+    private const val KEY_MG4_CLUSTER_MAP = "mg4_cluster_map_enabled"
     private const val KEY_POST_CALL_AUDIO_RECOVERY = "mg4_post_call_audio_recovery"
     private const val KEY_LOCATION_REPORTING_ENABLED = "location_reporting_enabled"
     private const val KEY_MFI_TARGET = "mfi_target"
@@ -368,6 +369,16 @@ object AirPlayPersistence {
     fun saveReturnDashboardOnCallEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_RETURN_DASHBOARD_ON_CALL, enabled)
+            .apply()
+    }
+
+    fun loadMg4ClusterMapEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MG4_CLUSTER_MAP, true)
+
+    fun saveMg4ClusterMapEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_MG4_CLUSTER_MAP, enabled)
             .apply()
     }
 

@@ -1,0 +1,224 @@
+package com.shilapi.xcertplay
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Point
+import android.graphics.SurfaceTexture
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Display
+import android.view.Gravity
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import com.shilapi.xcertplay.airplay.AirPlayDisplayConfig
+import com.shilapi.xcertplay.airplay.AirPlayInsets
+import com.shilapi.xcertplay.airplay.CarPlayClusterDisplay
+import com.shilapi.xcertplay.vehicle.Mg4SaicSignals
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
+/**
+ * Projects CarPlay's secondary cluster stream (`STREAM_TYPE_ALT_SCREEN`) into the 260×260 px
+ * central window of the MG4 DBI68/SWI68/SWI133 instrument cluster (`Display #1`, 800×480),
+ * following the steering-wheel Navigation tab (`1`).
+ */
+internal class Mg4ClusterOverlay(
+    context: Context,
+    private val display: Display,
+    private val onSurface: (Surface?) -> Unit,
+) {
+    data class Placement(val x: Int, val y: Int, val side: Int)
+
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var tabExecutor: ScheduledExecutorService? = null
+    private var windowManager: WindowManager? = null
+    private var rootView: FrameLayout? = null
+    var outputSurface: Surface? = null
+        private set
+
+    @Volatile private var streamActive = false
+    @Volatile private var lastTab: Int? = null
+    private var dismissed = false
+
+    fun show(): Boolean {
+        if (rootView != null || dismissed) return rootView != null
+        val size = sizeOf(display)
+        if (size.x <= 0 || size.y <= 0) return false
+        val place = placement(size.x, size.y)
+        val displayContext = appContext.createDisplayContext(display)
+        val wm = displayContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
+
+        val textureView = TextureView(displayContext).apply {
+            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                    texture.setDefaultBufferSize(STREAM_SIZE_PX, STREAM_SIZE_PX)
+                    val surface = Surface(texture)
+                    outputSurface = surface
+                    onSurface(surface)
+                }
+
+                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+
+                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+
+                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                    onSurface(null)
+                    outputSurface?.release()
+                    outputSurface = null
+                    return true
+                }
+            }
+        }
+        val root = FrameLayout(displayContext).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            addView(textureView, FrameLayout.LayoutParams(place.side, place.side))
+        }
+        val params = WindowManager.LayoutParams(
+            place.side,
+            place.side,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = place.x
+            y = place.y
+        }
+        return runCatching {
+            wm.addView(root, params)
+            windowManager = wm
+            rootView = root
+            startTabPolling()
+            updateVisibility()
+            Log.i(TAG, "MG4 cluster overlay attached display=${display.displayId} place=$place")
+            true
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to attach MG4 cluster overlay", error)
+        }.getOrDefault(false)
+    }
+
+    fun setStreamActive(active: Boolean) {
+        if (streamActive == active) return
+        streamActive = active
+        mainHandler.post { updateVisibility() }
+    }
+
+    fun dismiss() {
+        if (dismissed) return
+        dismissed = true
+        tabExecutor?.shutdownNow()
+        tabExecutor = null
+        mainHandler.removeCallbacksAndMessages(null)
+        rootView?.let { view ->
+            runCatching { windowManager?.removeViewImmediate(view) }
+        }
+        rootView = null
+        windowManager = null
+        outputSurface?.let { surface ->
+            onSurface(null)
+            runCatching { surface.release() }
+        }
+        outputSurface = null
+    }
+
+    private fun startTabPolling() {
+        if (tabExecutor != null) return
+        val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "mg4-cluster-tab").apply { isDaemon = true }
+        }
+        tabExecutor = executor
+        executor.scheduleWithFixedDelay(
+            {
+                if (dismissed) return@scheduleWithFixedDelay
+                val tab = runCatching { Mg4SaicSignals.readClusterTab(appContext) }.getOrNull()
+                if (tab != lastTab) {
+                    lastTab = tab
+                    mainHandler.post { updateVisibility() }
+                }
+            },
+            0L,
+            TAB_POLL_MS,
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    private fun updateVisibility() {
+        val view = rootView ?: return
+        val tab = lastTab
+        val visible = !dismissed && streamActive && (tab == null || tab == TAB_NAVIGATION)
+        view.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    companion object {
+        const val TAG = "DiPlay-MG4-Cluster"
+        const val STREAM_SIZE_PX = 400
+        private const val SIDE_PX = 260
+        private const val OFFSET_X_PX = 424
+        private const val OFFSET_Y_PX = 32
+        private const val TAB_NAVIGATION = 1
+        private const val TAB_POLL_MS = 350L
+        private const val DISPLAY_TYPE_VIRTUAL = 5
+
+        fun isSupported(): Boolean = Mg4SaicSignals.isSwi68Family()
+
+        fun findDisplay(context: Context): Display? {
+            val dm = context.getSystemService(DisplayManager::class.java) ?: return null
+            val displays = runCatching { dm.displays.toList() }.getOrDefault(emptyList())
+            displays.firstOrNull { it.displayId == 1 }?.let { d ->
+                if (displayType(d) != DISPLAY_TYPE_VIRTUAL) return d
+            }
+            return displays.firstOrNull { d ->
+                d.displayId != Display.DEFAULT_DISPLAY && displayType(d) != DISPLAY_TYPE_VIRTUAL
+            }
+        }
+
+        fun placement(width: Int, height: Int): Placement {
+            val side = minOf(SIDE_PX, width, height).coerceAtLeast(0)
+            val x = if (width >= OFFSET_X_PX + side) {
+                OFFSET_X_PX + (width - OFFSET_X_PX - side) / 2
+            } else {
+                (width - side) / 2
+            }
+            val y = if (height >= OFFSET_Y_PX + side) {
+                OFFSET_Y_PX + (height - OFFSET_Y_PX - side) / 2
+            } else {
+                (height - side) / 2
+            }
+            return Placement(x = x, y = y, side = side)
+        }
+
+        fun streamConfig(): AirPlayDisplayConfig = AirPlayDisplayConfig(
+            widthPixels = STREAM_SIZE_PX,
+            heightPixels = STREAM_SIZE_PX,
+            widthPhysicalMm = 80,
+            heightPhysicalMm = 80,
+            fps = 30,
+            primaryInputDevice = 0,
+            features = 0,
+            initialUrl = CarPlayClusterDisplay.Content.INSTRUMENTS.url,
+            safeArea = AirPlayInsets(top = 48, bottom = 48, left = 48, right = 48),
+            safeAreaDrawOutside = true,
+        )
+
+        fun sizeOf(display: Display): Point = Point().also {
+            @Suppress("DEPRECATION")
+            display.getRealSize(it)
+        }
+
+        private fun displayType(display: Display): Int? = runCatching {
+            Display::class.java.getMethod("getType").invoke(display) as? Int
+        }.getOrNull()
+    }
+}

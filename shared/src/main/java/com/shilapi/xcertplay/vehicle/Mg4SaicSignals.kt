@@ -32,6 +32,8 @@ object Mg4SaicSignals {
     private const val PROP_PLUG_DC = 0x2140f43f
     private const val PROP_VEH_SIDE_LGHT = 0x21409323
     private const val PROP_GEAR_VPM_133 = 0x5030043
+    private const val PROP_CLUSTER_TAB = 0x21407b18
+    private const val VPM_CLUSTER_TAB = 0x2030013
 
     private const val SENTINEL_MEASURE = 82.3f
     private const val SENTINEL_HALF = 511.5f
@@ -137,6 +139,24 @@ object Mg4SaicSignals {
         ensureCar(context.applicationContext)
         val raw = readInt(PROP_VEH_SIDE_LGHT) ?: return null
         return if (raw < 0) null else raw == 3
+    }
+
+    /** Steering-wheel IPK tab (`0`=trip, `1`=navigation, `2`=music, `4`=tyres, `5`=settings). */
+    fun readClusterTab(context: Context): Int? {
+        val app = context.applicationContext
+        ensureCar(app)
+        readInt(PROP_CLUSTER_TAB, AREA_GLOBAL)?.takeIf { it >= 0 }?.let { return it }
+        readInt(PROP_CLUSTER_TAB, 0)?.takeIf { it >= 0 }?.let { return it }
+        if (isSwi68Family()) {
+            ensureVpm133(app)
+            val vpmTab = runCatching {
+                val manager = vpm133 ?: return@runCatching null
+                (manager.javaClass.getMethod("getMixProperty", Class::class.java, Int::class.java)
+                    .invoke(manager, Int::class.javaObjectType, VPM_CLUSTER_TAB) as? Number)?.toInt()
+            }.getOrNull()
+            if (vpmTab != null && vpmTab >= 0) return vpmTab
+        }
+        return null
     }
 
     fun readBatteryFallback(context: Context): BatteryFallback? {

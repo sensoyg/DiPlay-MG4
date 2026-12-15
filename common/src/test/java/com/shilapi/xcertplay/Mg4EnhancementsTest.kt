@@ -248,4 +248,15 @@ class Mg4EnhancementsTest {
         )
         assertFalse(step.sendCarPlayHome)
     }
+
+    @Test
+    fun mg4ClusterOverlayPlacementMatchesDbi68Display1() {
+        val place = Mg4ClusterOverlay.placement(800, 480)
+        assertEquals(Mg4ClusterOverlay.Placement(x = 482, y = 126, side = 260), place)
+
+        val config = Mg4ClusterOverlay.streamConfig()
+        assertEquals(400, config.widthPixels)
+        assertEquals(400, config.heightPixels)
+        assertEquals("maps:/car/instrumentcluster", config.initialUrl)
+    }
 }

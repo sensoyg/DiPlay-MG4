@@ -510,6 +510,8 @@
     <string name="mg4_return_dashboard_on_call_description">Experimental: sends a CarPlay Home press shortly after a call is answered to switch from the full-screen call view to Dashboard.</string>
     <string name="mg4_post_call_audio_recovery">Fix Bluetooth music after calls</string>
     <string name="mg4_post_call_audio_recovery_description">Clears lingering call audio routing and resumes Bluetooth music after a phone call ends.</string>
+    <string name="mg4_cluster_map">CarPlay map on driver display (Experimental)</string>
+    <string name="mg4_cluster_map_description">Shows Apple Maps live map &amp; turn card in the instrument cluster Navigation tab (DBI68/SWI68). Turn off to revert to stock.</string>
     <string name="refresh_bluetooth_audio">Refresh Bluetooth audio</string>
     <string name="bluetooth_audio_refreshed">Refreshing Bluetooth audio…</string>
 </resources>

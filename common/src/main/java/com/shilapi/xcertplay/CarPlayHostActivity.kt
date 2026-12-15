@@ -276,6 +276,7 @@ class CarPlayHostActivity : ComponentActivity() {
     private var currentSurface: Surface? = null
     private var currentSurfaceTexture: SurfaceTexture? = null
     private var clusterPresentation: ClusterMapPresentation? = null
+    private var mg4ClusterOverlay: Mg4ClusterOverlay? = null
     private var clusterSurface: Surface? = null
     private var clusterMonitor: DiLink51ClusterMonitor? = null
     private var detectedCluster = ClusterActivityState.Snapshot(null, false)
@@ -652,7 +653,16 @@ class CarPlayHostActivity : ComponentActivity() {
         ensureClusterPresentation()
     }
 
+    private fun isMg4ClusterMapActive(): Boolean =
+        com.shilapi.xcertplay.vehicle.VehicleIntegration.isMg4(this) &&
+            Mg4ClusterOverlay.isSupported() &&
+            AirPlayPersistence.loadMg4ClusterMapEnabled(this)
+
     private fun ensureClusterPresentation() {
+        if (isMg4ClusterMapActive()) {
+            ensureMg4ClusterOverlay()
+            return
+        }
         if (!AirPlayPersistence.loadClusterMapEnabled(this)) {
             dismissClusterPresentation()
             return
@@ -685,6 +695,28 @@ class CarPlayHostActivity : ComponentActivity() {
         } catch (error: RuntimeException) {
             Log.w(ClusterMapPresentation.TAG, "cluster presentation failed", error)
             appendLog("Cluster map: presentation failed ${error.javaClass.simpleName}")
+        }
+    }
+
+    private fun ensureMg4ClusterOverlay() {
+        if (mg4ClusterOverlay != null) {
+            mg4ClusterOverlay?.setStreamActive(SCREEN_TYPE_ALT in activeScreenStreamTypes)
+            return
+        }
+        val display = Mg4ClusterOverlay.findDisplay(this) ?: run {
+            appendLog("MG4 cluster map: no cluster display among ${ClusterMapPresentation.describeDisplays(this)}")
+            return
+        }
+        val overlay = Mg4ClusterOverlay(this, display) { surface ->
+            runOnUiThread { onClusterSurface(surface) }
+        }
+        if (overlay.show()) {
+            mg4ClusterOverlay = overlay
+            overlay.setStreamActive(SCREEN_TYPE_ALT in activeScreenStreamTypes)
+            appendLog("MG4 cluster map: overlay shown on display=${display.displayId}")
+        } else {
+            overlay.dismiss()
+            appendLog("MG4 cluster map: overlay failed on display=${display.displayId}")
         }
     }
 
@@ -729,6 +761,8 @@ class CarPlayHostActivity : ComponentActivity() {
         val presentations = (clusterLayers.values + listOfNotNull(clusterPresentation)).distinct()
         clusterLayers.clear()
         clusterPresentation = null
+        mg4ClusterOverlay?.dismiss()
+        mg4ClusterOverlay = null
         clusterSurface?.let { sink?.clearSurface(SCREEN_TYPE_ALT, it) }
         clusterSurface = null
         presentations.forEach { runCatching { it.dismiss() } }
@@ -748,6 +782,14 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     private fun clusterDisplayConfig(): AirPlayDisplayConfig? {
+        if (isMg4ClusterMapActive()) {
+            val display = Mg4ClusterOverlay.findDisplay(this) ?: return null
+            val size = Mg4ClusterOverlay.sizeOf(display)
+            if (size.x <= 0 || size.y <= 0) return null
+            return Mg4ClusterOverlay.streamConfig().also {
+                appendLog("MG4 cluster map: requesting ${it.widthPixels}x${it.heightPixels} on display=${display.displayId} (${size.x}x${size.y})")
+            }
+        }
         if (!AirPlayPersistence.loadClusterMapEnabled(this)) return null
         val theme = effectiveClusterTheme()
         val display = ClusterMapPresentation.findDisplay(this, theme) ?: return null
@@ -3772,6 +3814,7 @@ class CarPlayHostActivity : ComponentActivity() {
                 Log.i(ClusterMapPresentation.TAG, "cluster stream active=$active")
                 appendLog("Cluster map: stream active=$active")
                 clusterPresentation?.setStreamActive(active)
+                mg4ClusterOverlay?.setStreamActive(active)
             }
             updateDebugOverlays()
         }

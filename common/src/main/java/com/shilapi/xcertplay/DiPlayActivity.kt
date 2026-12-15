@@ -493,6 +493,14 @@ class DiPlayActivity : ComponentActivity() {
                 BydOutputSettings.setVideoWhileParked(this, it)
                 if (CarPlayBackgroundSession.hasSession()) connect(AirPlayPersistence.loadWirelessEnabled(this))
             }
+            if (Mg4ClusterOverlay.isSupported()) {
+                toggle(card, getString(R.string.mg4_cluster_map),
+                    getString(R.string.mg4_cluster_map_description),
+                    AirPlayPersistence.loadMg4ClusterMapEnabled(this)) { enabled ->
+                    AirPlayPersistence.saveMg4ClusterMapEnabled(this, enabled)
+                    reconnectForClusterMap()
+                }
+            }
         }
         if (!com.shilapi.xcertplay.vehicle.VehicleIntegration.isMg4(this) &&
             com.shilapi.xcertplay.hud.BydOutputSettings.available(this)
