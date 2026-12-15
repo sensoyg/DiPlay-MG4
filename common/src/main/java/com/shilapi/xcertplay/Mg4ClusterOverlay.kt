@@ -251,9 +251,23 @@ internal class Mg4ClusterOverlay(
         outputSurface = null
     }
 
+    @Volatile private var arrivalText: String? = null
+
+    /** ABRP-computed arrival charge, shown next to the ETA in the cluster pill. */
+    fun updateArrivalSoc(text: String?) {
+        arrivalText = text
+        mainHandler.post { updateEtaView() }
+    }
+
     private fun updateEtaView() {
         val view = etaView ?: return
-        val text = formatEtaText(currentRoute, System.currentTimeMillis())
+        val eta = formatEtaText(currentRoute, System.currentTimeMillis())
+        val arrival = arrivalText
+        val text = when {
+            eta != null && arrival != null -> "$eta · $arrival"
+            eta != null -> eta
+            else -> arrival
+        }
         if (text == null) {
             view.visibility = View.GONE
         } else {

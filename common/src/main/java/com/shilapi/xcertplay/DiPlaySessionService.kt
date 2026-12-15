@@ -19,6 +19,7 @@ class DiPlaySessionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             CarPlayBackgroundSession.stop()
+            com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.shutdown()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -45,15 +46,18 @@ class DiPlaySessionService : Service() {
             }
             startForeground(1, notification, types)
         } else startForeground(1, notification)
+        runCatching { com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.sync(this) }
         return START_NOT_STICKY
     }
     override fun onDestroy() {
+        com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.shutdown()
         super.onDestroy()
     }
     override fun onTaskRemoved(rootIntent: Intent?) {
         // BYD's recents force-stops the package ~10 ms after removing the task: end guidance first.
         com.shilapi.xcertplay.hud.BydNavigationOutputs.endNow()
         CarPlayBackgroundSession.stop()
+        com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.shutdown()
         stopSelf()
     }
     companion object {

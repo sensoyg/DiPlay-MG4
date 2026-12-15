@@ -477,6 +477,7 @@ class DiPlayActivity : ComponentActivity() {
                     reconnectForClusterMap()
                 }
             }
+            abrpArrivalCard(card)
         }
         if (!com.shilapi.xcertplay.vehicle.VehicleIntegration.isMg4(this) &&
             com.shilapi.xcertplay.hud.BydOutputSettings.available(this)
@@ -1579,6 +1580,87 @@ class DiPlayActivity : ComponentActivity() {
         }
         parent.addView(button, matchButton(0, 60)); parent.addView(space(12))
     }
+
+    private fun abrpArrivalCard(card: LinearLayout) {
+        val settings = com.shilapi.xcertplay.vehicle.abrp.AbrpArrivalSettings
+        val manager = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival
+        toggle(card, getString(R.string.abrp_arrival_title), getString(R.string.abrp_arrival_description),
+            settings.enabled(this)) { enabled ->
+            settings.setEnabled(this, enabled)
+            manager.sync(this)
+            if (enabled) manager.refreshNow()
+            render()
+        }
+        if (!settings.enabled(this)) return
+        val dest = settings.destination(this)
+        val state = manager.state
+        val status = buildString {
+            append(getString(if (settings.linked(this@DiPlayActivity)) R.string.abrp_linked else R.string.abrp_not_linked))
+            append("\n")
+            append(getString(R.string.abrp_destination, dest?.let { it.name ?: "%.4f, %.4f".format(Locale.US, it.lat, it.lon) } ?: "-"))
+            state?.let { append("\n").append(manager.badgeText(it)) }
+            manager.lastError?.let { append("\n⚠ ").append(it) }
+            val ips = com.shilapi.xcertplay.vehicle.abrp.AbrpTargetServer.localAddresses()
+            append("\n").append(getString(R.string.abrp_server_url))
+            append(" ")
+            append(if (ips.isEmpty()) "http://192.168.43.1:${com.shilapi.xcertplay.vehicle.abrp.AbrpTargetServer.PORT}/abrp-target"
+                else ips.joinToString(" | ") { "http://$it:${com.shilapi.xcertplay.vehicle.abrp.AbrpTargetServer.PORT}/abrp-target" })
+        }
+        card.addView(label(status, 14, MUTED).apply { setPadding(0, 0, 0, dp(8)); setTextIsSelectable(true) })
+        card.addView(button(getString(if (settings.linked(this)) R.string.abrp_relink_account else R.string.abrp_link_account), true) {
+            showAbrpLinkDialog()
+        }, matchButton(0, 60))
+        card.addView(space(8))
+        card.addView(button(getString(R.string.abrp_clear_destination), false) {
+            manager.setDestination(this, null)
+            render()
+        }, matchButton(0, 60))
+        card.addView(space(12))
+    }
+
+    private fun showAbrpLinkDialog() {
+        val abrp = com.shilapi.xcertplay.vehicle.abrp.AbrpOAuth
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(16), dp(24), dp(8)) }
+        val info = TextView(this).apply { text = getString(R.string.abrp_link_wait) }
+        body.addView(info)
+        val qrView = android.widget.ImageView(this)
+        body.addView(qrView, LinearLayout.LayoutParams(dp(320), dp(320)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(12) })
+        val dialog = AlertDialog.Builder(this).setTitle(getString(R.string.abrp_link_account))
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton(getString(R.string.cancel), null).show()
+        Thread({
+            try {
+                val session = abrp.begin()
+                val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(session.connectUrl, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512)
+                val bmp = android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888)
+                for (x in 0 until 512) for (y in 0 until 512) bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
+                runOnUiThread {
+                    qrView.setImageBitmap(bmp)
+                    info.text = getString(R.string.abrp_link_scan) + "\n\n" + session.connectUrl
+                    info.setTextIsSelectable(true)
+                }
+                val deadline = System.currentTimeMillis() + 4 * 60_000L
+                while (System.currentTimeMillis() < deadline && dialog.isShowing) {
+                    Thread.sleep(2000)
+                    if (!abrp.isApproved(session)) continue
+                    val tokens = abrp.finish(session)
+                    val refresh = tokens.refreshToken ?: throw IllegalStateException("no refresh token")
+                    com.shilapi.xcertplay.vehicle.abrp.AbrpArrivalSettings.setRefreshToken(this, refresh)
+                    com.shilapi.xcertplay.vehicle.abrp.AbrpArrivalSettings.setVehicle(this, null, null)
+                    runOnUiThread {
+                        dialog.dismiss()
+                        Toast.makeText(this, getString(R.string.abrp_linked), Toast.LENGTH_LONG).show()
+                        com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.sync(this)
+                        render()
+                    }
+                    return@Thread
+                }
+            } catch (e: Throwable) {
+                runOnUiThread { if (dialog.isShowing) info.text = getString(R.string.abrp_link_failed, e.message ?: e.javaClass.simpleName) }
+            }
+        }, "diplay-abrp-link").apply { isDaemon = true }.start()
+    }
+
     private fun card() = column().apply { background = rounded(SURFACE, BORDER); setPadding(dp(24), dp(24), dp(24), dp(24)) }
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(-1, -2) }
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2) }

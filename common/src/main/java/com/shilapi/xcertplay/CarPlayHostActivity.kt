@@ -277,6 +277,9 @@ class CarPlayHostActivity : ComponentActivity() {
     private var currentSurfaceTexture: SurfaceTexture? = null
     private var clusterPresentation: ClusterMapPresentation? = null
     private var mg4ClusterOverlay: Mg4ClusterOverlay? = null
+    private var arrivalBadge: TextView? = null
+    private var arrivalListener: com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.Listener? = null
+    private var lastArrivalText: String? = null
     private var clusterSurface: Surface? = null
     private var clusterMonitor: DiLink51ClusterMonitor? = null
     private var detectedCluster = ClusterActivityState.Snapshot(null, false)
@@ -713,6 +716,7 @@ class CarPlayHostActivity : ComponentActivity() {
         if (overlay.show()) {
             mg4ClusterOverlay = overlay
             overlay.setStreamActive(SCREEN_TYPE_ALT in activeScreenStreamTypes)
+            overlay.updateArrivalSoc(lastArrivalText)
             appendLog("MG4 cluster map: overlay shown on display=${display.displayId}")
         } else {
             overlay.dismiss()
@@ -851,6 +855,8 @@ class CarPlayHostActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        arrivalListener?.let { com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.removeListener(it) }
+        arrivalListener = null
         hostResumed = false
         callAndAudioMonitor?.destroy()
         callAndAudioMonitor = null
@@ -934,6 +940,30 @@ class CarPlayHostActivity : ComponentActivity() {
         gestureOverlay = gestureLayer
         stageStatusView = stage
         connectionPanel = panel
+        val badge = TextView(this).apply {
+            textSize = 22f; setTextColor(Color.WHITE); visibility = View.GONE
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = GradientDrawable().apply { setColor(Color.argb(200, 12, 17, 27)); cornerRadius = dp(18).toFloat() }
+            isClickable = false
+        }
+        root.addView(badge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(10); marginEnd = dp(10)
+        })
+        arrivalBadge = badge
+        arrivalListener?.let { com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.removeListener(it) }
+        val listener = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.Listener { st ->
+            val text = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.badgeText(st)
+            lastArrivalText = text
+            arrivalBadge?.let { b ->
+                if (text == null) b.visibility = View.GONE else { b.text = text; b.visibility = View.VISIBLE }
+                val warn = st != null && (st.belowZero || st.arrivalPercent < 0)
+                b.setTextColor(if (warn) Color.rgb(255, 120, 110) else Color.WHITE)
+            }
+            mg4ClusterOverlay?.updateArrivalSoc(text)
+        }
+        arrivalListener = listener
+        com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.addListener(listener)
         updateDebugOverlays()
         return root
     }

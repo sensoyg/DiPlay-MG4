@@ -521,5 +521,17 @@
     <string name="mg4_cluster_map_description">Gösterge panelindeki Navigasyon sekmesinde Apple Harita canlı haritasını gösterir (DBI68/SWI68). Eski haline dönmek için kapatın.</string>
     <string name="refresh_bluetooth_audio">Bluetooth sesini yenile</string>
     <string name="bluetooth_audio_refreshed">Bluetooth sesi yenileniyor…</string>
+    <string name="abrp_arrival_title">ABRP varış şarjı</string>
+    <string name="abrp_arrival_description">Yandex, Google veya Apple Haritalar\'dan hedefi araca paylaşın; MG4CPlay ABRP\'nin hesapladığı varış şarjını gösterir. ABRP haritası ve rotası kullanılmaz.</string>
+    <string name="abrp_link_account">ABRP hesabını bağla</string>
+    <string name="abrp_relink_account">ABRP hesabını yeniden bağla</string>
+    <string name="abrp_linked">ABRP hesabı bağlı</string>
+    <string name="abrp_not_linked">ABRP hesabı bağlı değil</string>
+    <string name="abrp_destination">Hedef: %1$s</string>
+    <string name="abrp_server_url">Paylaşım adresi:</string>
+    <string name="abrp_clear_destination">Hedefi temizle</string>
+    <string name="abrp_link_wait">ABRP girişi hazırlanıyor…</string>
+    <string name="abrp_link_scan">Bu QR kodu ABRP\'ye giriş yapmış iPhone\'unuzla okutun (veya aşağıdaki linki iPhone\'da açın) ve onaylayın.</string>
+    <string name="abrp_link_failed">ABRP bağlantısı başarısız: %1$s</string>
 </resources>
 

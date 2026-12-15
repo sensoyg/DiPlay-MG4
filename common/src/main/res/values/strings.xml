@@ -514,4 +514,16 @@
     <string name="mg4_cluster_map_description">Shows Apple Maps live map &amp; turn card in the instrument cluster Navigation tab (DBI68/SWI68). Turn off to revert to stock.</string>
     <string name="refresh_bluetooth_audio">Refresh Bluetooth audio</string>
     <string name="bluetooth_audio_refreshed">Refreshing Bluetooth audio…</string>
+    <string name="abrp_arrival_title">ABRP arrival charge</string>
+    <string name="abrp_arrival_description">Share a destination from Yandex, Google or Apple Maps to this car; MG4CPlay shows the arrival charge ABRP calculates. ABRP map and route are not used.</string>
+    <string name="abrp_link_account">Link ABRP account</string>
+    <string name="abrp_relink_account">Re-link ABRP account</string>
+    <string name="abrp_linked">ABRP account linked</string>
+    <string name="abrp_not_linked">ABRP account not linked</string>
+    <string name="abrp_destination">Destination: %1$s</string>
+    <string name="abrp_server_url">Share address:</string>
+    <string name="abrp_clear_destination">Clear destination</string>
+    <string name="abrp_link_wait">Preparing ABRP sign-in…</string>
+    <string name="abrp_link_scan">Scan this QR code with your iPhone (signed in to ABRP) or open the link below on it, then approve.</string>
+    <string name="abrp_link_failed">ABRP link failed: %1$s</string>
 </resources>
