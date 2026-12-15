@@ -34,6 +34,8 @@ object Mg4SaicSignals {
     private const val PROP_GEAR_VPM_133 = 0x5030043
     private const val PROP_CLUSTER_TAB = 0x21407b18
     private const val VPM_CLUSTER_TAB = 0x2030013
+    private const val PROP_SWC_MODE = 0x21407b14
+    private const val VPM_SWC_MODE = 0x7010001
 
     private const val SENTINEL_MEASURE = 82.3f
     private const val SENTINEL_HALF = 511.5f
@@ -157,6 +159,26 @@ object Mg4SaicSignals {
             if (vpmTab != null && vpmTab >= 0) return vpmTab
         }
         return null
+    }
+
+    /** Right steering-wheel joystick mode (`0`=media, `1`=instrument cluster/window, `2`=climate). */
+    fun readSwcFocusMode(context: Context): Int? {
+        val app = context.applicationContext
+        ensureCar(app)
+        val cpm0 = readInt(PROP_SWC_MODE, 0)
+        val cpmG = readInt(PROP_SWC_MODE, AREA_GLOBAL)
+        val vpm = if (isSwi68Family()) {
+            ensureVpm133(app)
+            runCatching {
+                val manager = vpm133 ?: return@runCatching null
+                (manager.javaClass.getMethod("getMixProperty", Class::class.java, Int::class.java)
+                    .invoke(manager, Int::class.javaObjectType, VPM_SWC_MODE) as? Number)?.toInt()
+            }.getOrNull()?.takeIf { it >= 0 }
+        } else {
+            null
+        }
+        val valid = listOf(vpm, cpm0, cpmG).filterNotNull().filter { it in 0..2 }
+        return valid.firstOrNull { it != 0 } ?: valid.firstOrNull()
     }
 
     fun readBatteryFallback(context: Context): BatteryFallback? {

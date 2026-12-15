@@ -1,13 +1,18 @@
 package com.shilapi.xcertplay
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
@@ -24,10 +29,45 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
+/** Pure toggle logic for hiding/showing the MG4 cluster map on steering-wheel long press. */
+internal class Mg4ClusterToggleLogic(
+    private val cooldownMs: Long = 800L,
+) {
+    var userHidden: Boolean = false
+        private set
+    private var lastToggleMs: Long = Long.MIN_VALUE / 2
+
+    fun onHardkey(
+        keyCode: Int,
+        isDown: Boolean,
+        isLongPress: Boolean,
+        swcMode: Int?,
+        currentTab: Int?,
+        nowMs: Long,
+    ): Boolean {
+        if (keyCode != KEY_UP && keyCode != KEY_DOWN) return false
+        if (!isLongPress || !isDown) return false
+        if (swcMode != null && swcMode != SWC_MODE_CLUSTER) return false
+        if (currentTab != null && currentTab != TAB_NAVIGATION) return false
+        if (nowMs - lastToggleMs < cooldownMs) return false
+        lastToggleMs = nowMs
+        userHidden = !userHidden
+        return true
+    }
+
+    companion object {
+        const val KEY_UP = 297
+        const val KEY_DOWN = 298
+        const val SWC_MODE_CLUSTER = 1
+        const val TAB_NAVIGATION = 1
+    }
+}
+
 /**
  * Projects CarPlay's secondary cluster stream (`STREAM_TYPE_ALT_SCREEN`) into the 260×260 px
  * central window of the MG4 DBI68/SWI68/SWI133 instrument cluster (`Display #1`, 800×480),
- * following the steering-wheel Navigation tab (`1`).
+ * following the steering-wheel Navigation tab (`1`). Long-pressing Up/Down in Window mode
+ * toggles map visibility so MG4Control modules underneath can be viewed.
  */
 internal class Mg4ClusterOverlay(
     context: Context,
@@ -38,15 +78,52 @@ internal class Mg4ClusterOverlay(
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val toggleLogic = Mg4ClusterToggleLogic()
     private var tabExecutor: ScheduledExecutorService? = null
     private var windowManager: WindowManager? = null
     private var rootView: FrameLayout? = null
+    private var hardkeyRegistered = false
     var outputSurface: Surface? = null
         private set
 
     @Volatile private var streamActive = false
     @Volatile private var lastTab: Int? = null
     private var dismissed = false
+
+    private val hardkeyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (dismissed || intent?.action != HARDKEY_ACTION) return
+            val keyCode = intent.getIntExtra("android.intent.extra.hardkey.keycode", -1)
+                .takeIf { it >= 0 }
+                ?: intent.getIntExtra("keycode", -1).takeIf { it >= 0 }
+                ?: intent.getIntExtra("keyCode", -1).takeIf { it >= 0 }
+                ?: return
+            if (keyCode != Mg4ClusterToggleLogic.KEY_UP && keyCode != Mg4ClusterToggleLogic.KEY_DOWN) return
+            val isDown = intent.getBooleanExtra("android.intent.extra.hardkey.down", false) ||
+                intent.getBooleanExtra("down", false)
+            val isLong = intent.getBooleanExtra("android.intent.extra.hardkey.longpress", false) ||
+                intent.getBooleanExtra("longpress", false)
+            if (!isLong || !isDown) return
+            val executor = tabExecutor ?: return
+            executor.execute {
+                if (dismissed) return@execute
+                val swcMode = runCatching { Mg4SaicSignals.readSwcFocusMode(appContext) }.getOrNull()
+                val tab = runCatching { Mg4SaicSignals.readClusterTab(appContext) }.getOrNull() ?: lastTab
+                val changed = toggleLogic.onHardkey(
+                    keyCode = keyCode,
+                    isDown = isDown,
+                    isLongPress = isLong,
+                    swcMode = swcMode,
+                    currentTab = tab,
+                    nowMs = SystemClock.elapsedRealtime(),
+                )
+                if (changed) {
+                    Log.i(TAG, "MG4 cluster map toggled userHidden=${toggleLogic.userHidden} (key=$keyCode mode=$swcMode tab=$tab)")
+                    mainHandler.post { updateVisibility() }
+                }
+            }
+        }
+    }
 
     fun show(): Boolean {
         if (rootView != null || dismissed) return rootView != null
@@ -100,6 +177,7 @@ internal class Mg4ClusterOverlay(
             wm.addView(root, params)
             windowManager = wm
             rootView = root
+            registerHardkeyReceiver()
             startTabPolling()
             updateVisibility()
             Log.i(TAG, "MG4 cluster overlay attached display=${display.displayId} place=$place")
@@ -118,6 +196,7 @@ internal class Mg4ClusterOverlay(
     fun dismiss() {
         if (dismissed) return
         dismissed = true
+        unregisterHardkeyReceiver()
         tabExecutor?.shutdownNow()
         tabExecutor = null
         mainHandler.removeCallbacksAndMessages(null)
@@ -131,6 +210,27 @@ internal class Mg4ClusterOverlay(
             runCatching { surface.release() }
         }
         outputSurface = null
+    }
+
+    private fun registerHardkeyReceiver() {
+        if (hardkeyRegistered) return
+        val filter = IntentFilter(HARDKEY_ACTION)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(hardkeyReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                appContext.registerReceiver(hardkeyReceiver, filter)
+            }
+            hardkeyRegistered = true
+        }.onFailure { error ->
+            Log.w(TAG, "Could not register hardkey receiver", error)
+        }
+    }
+
+    private fun unregisterHardkeyReceiver() {
+        if (!hardkeyRegistered) return
+        runCatching { appContext.unregisterReceiver(hardkeyReceiver) }
+        hardkeyRegistered = false
     }
 
     private fun startTabPolling() {
@@ -157,13 +257,14 @@ internal class Mg4ClusterOverlay(
     private fun updateVisibility() {
         val view = rootView ?: return
         val tab = lastTab
-        val visible = !dismissed && streamActive && (tab == null || tab == TAB_NAVIGATION)
+        val visible = !dismissed && streamActive && !toggleLogic.userHidden && (tab == null || tab == TAB_NAVIGATION)
         view.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     companion object {
         const val TAG = "DiPlay-MG4-Cluster"
         const val STREAM_SIZE_PX = 400
+        private const val HARDKEY_ACTION = "com.saic.keyevent.hardkey.report"
         private const val SIDE_PX = 260
         private const val OFFSET_X_PX = 424
         private const val OFFSET_Y_PX = 32

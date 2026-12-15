@@ -259,4 +259,30 @@ class Mg4EnhancementsTest {
         assertEquals(400, config.heightPixels)
         assertEquals("maps:/car/instrumentcluster", config.initialUrl)
     }
+
+    @Test
+    fun mg4ClusterToggleLogicTogglesOnlyOnLongPressInClusterMode() {
+        val logic = Mg4ClusterToggleLogic()
+        assertFalse(logic.userHidden)
+
+        // Short press must leave map visibility alone (handled by MG4Control).
+        assertFalse(logic.onHardkey(298, isDown = true, isLongPress = false, swcMode = 1, currentTab = 1, nowMs = 1_000L))
+        assertFalse(logic.userHidden)
+
+        // Media mode (0) must not toggle cluster map.
+        assertFalse(logic.onHardkey(297, isDown = true, isLongPress = true, swcMode = 0, currentTab = 1, nowMs = 2_000L))
+        assertFalse(logic.userHidden)
+
+        // Long press in Window/Cluster mode (1) on Navigation tab (1) hides map.
+        assertTrue(logic.onHardkey(298, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 3_000L))
+        assertTrue(logic.userHidden)
+
+        // Cooldown prevents duplicate longpress events from immediately flipping back.
+        assertFalse(logic.onHardkey(298, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 3_200L))
+        assertTrue(logic.userHidden)
+
+        // Another long press after cooldown brings map back.
+        assertTrue(logic.onHardkey(297, isDown = true, isLongPress = true, swcMode = 1, currentTab = 1, nowMs = 5_000L))
+        assertFalse(logic.userHidden)
+    }
 }
