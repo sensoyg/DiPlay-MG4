@@ -11,8 +11,8 @@ import java.security.SecureRandom
 import java.util.Base64
 
 private const val TAG = "AbrpArrival"
-private const val BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+private const val BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
+    "(KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
 
 class AbrpException(message: String, val code: Int = 0, val authProblem: Boolean = false) : Exception(message)
 
@@ -35,7 +35,7 @@ internal object AbrpHttp {
         try {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 10_000
-            conn.readTimeout = 15_000
+            conn.readTimeout = 20_000
             conn.requestMethod = method
             conn.setRequestProperty("User-Agent", BROWSER_UA)
             headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
@@ -133,7 +133,7 @@ object AbrpOAuth {
     private fun token(form: String): AbrpTokens {
         val r = AbrpHttp.request("POST", "$ACCOUNTS/token", mapOf("Content-Type" to "application/x-www-form-urlencoded"), form)
         if (r.code !in 200..299) {
-            val invalid = r.body.contains("invalid_grant")
+            val invalid = r.body.contains("invalid_grant") || r.code == 400 || r.code == 401
             throw AbrpException("ABRP token hatası (${r.code})", r.code, authProblem = invalid)
         }
         val j = JSONObject(r.body)
@@ -144,15 +144,37 @@ object AbrpOAuth {
     }
 }
 
-data class AbrpVehicle(val typeCode: String, val refConsumption: Double?)
-data class AbrpPlanResult(val arrivalPercent: Double, val chargeStops: Int, val belowZero: Boolean)
+data class AbrpVehicleSnapshot(
+    val vehicleId: Int?,
+    val typeCode: String,
+    val refConsumption: Double?,
+    val tlmSocPercent: Double? = null,
+    val tlmLat: Double? = null,
+    val tlmLon: Double? = null,
+    val tlmUtcSeconds: Long? = null,
+)
+
+data class AbrpPlanResult(
+    val finalArrivalPercent: Double,
+    val directNoChargePercent: Double,
+    val chargeStops: Int,
+    val belowZero: Boolean,
+    val resolvedLat: Double? = null,
+    val resolvedLon: Double? = null,
+    val resolvedName: String? = null,
+)
 
 object AbrpApi {
     private const val BASE = "https://api.iternio.com"
     @Volatile private var apiKey = "f4128c06-5e39-4852-95f9-3286712a9f3a"
     @Volatile private var appVersion = "8.0.0"
-    @Volatile private var scraped = false
-    @Volatile private var workingCombo = 0
+    @Volatile private var scrapedAtMs = 0L
+
+    fun defaultMg4TypeCode(maxChargeWh: Long?): String = when {
+        maxChargeWh != null && maxChargeWh in 20_000L..55_000L -> "mg:mg4:22:51"
+        maxChargeWh != null && maxChargeWh >= 72_000L -> "mg:mg4:23:77:luxury"
+        else -> "mg:mg4:22:64:luxury"
+    }
 
     private fun headers(session: String?): Map<String, String> = buildMap {
         put("Accept", "application/json")
@@ -162,29 +184,39 @@ object AbrpApi {
         put("x-abrp-version", appVersion)
         put("Origin", "https://abetterrouteplanner.com")
         put("Referer", "https://abetterrouteplanner.com/")
-        if (session != null) put("X-ABRP-SESSION", session)
+        if (!session.isNullOrBlank()) put("X-ABRP-SESSION", session)
     }
 
-    /** Re-reads the public web key/version from the ABRP web bundle (used only after 401/403). */
+    /** Re-reads the public web key/version from the ABRP web bundle (at most once every 30 min after 401/403). */
+    @Synchronized
     private fun scrapeMetadata(): Boolean {
-        if (scraped) return false
-        scraped = true
+        val now = System.currentTimeMillis()
+        if (now - scrapedAtMs < 30 * 60_000L) return false
+        scrapedAtMs = now
         return runCatching {
             val home = AbrpHttp.request("GET", "https://abetterrouteplanner.com/").body
-            val entry = Regex("src=\"(/_expo/static/js/[^\"]+\\.js)\"").find(home)?.groupValues?.get(1) ?: return false
+            val queue = ArrayDeque<String>()
+            Regex("src=\"(/_expo/static/js/[^\"]+\\.js)\"").findAll(home).forEach { queue.addLast(it.groupValues[1]) }
+            if (queue.isEmpty()) return false
             var changed = false
-            val queue = ArrayDeque(listOf(entry))
             val seen = mutableSetOf<String>()
             var fetched = 0
-            while (queue.isNotEmpty() && fetched < 6) {
+            while (queue.isNotEmpty() && fetched < 8) {
                 val path = queue.removeFirst()
                 if (!seen.add(path)) continue
                 fetched++
                 val js = AbrpHttp.request("GET", "https://abetterrouteplanner.com$path").body
-                Regex("API_KEY:'([0-9a-fA-F-]{16,})'").find(js)?.groupValues?.get(1)?.let { apiKey = it; changed = true }
-                Regex("version:\"(\\d+\\.\\d+\\.\\d+)\",buildNumber:\"(\\d+)\"").find(js)?.groupValues?.get(1)?.let { appVersion = it }
+                Regex("API_KEY:'([0-9a-fA-F-]{16,})'").find(js)?.groupValues?.get(1)?.let {
+                    if (it != apiKey) changed = true
+                    apiKey = it
+                }
+                Regex("version:\"(\\d+\\.\\d+\\.\\d+)\",buildNumber:\"(\\d+)\"").find(js)?.groupValues?.get(1)?.let {
+                    appVersion = it
+                }
                 if (changed) break
-                Regex("/_expo/static/js/[\\w./-]+\\.js").findAll(js).map { it.value }.filter { it !in seen }.take(8).forEach { queue.addLast(it) }
+                Regex("/_expo/static/js/[\\w./-]+\\.js").findAll(js).map { it.value }.filter { it !in seen }.take(8).forEach {
+                    queue.addLast(it)
+                }
             }
             changed
         }.getOrDefault(false)
@@ -199,7 +231,7 @@ object AbrpApi {
         }
     }
 
-    fun vehicle(accessToken: String): AbrpVehicle = withKeyRetry {
+    fun vehicle(accessToken: String): AbrpVehicleSnapshot = withKeyRetry {
         val r = AbrpHttp.request(
             "POST", "$BASE/1/session/get_tlm", headers(null),
             JSONObject().put("session_id", accessToken).toString(),
@@ -211,88 +243,215 @@ object AbrpApi {
             val v = result.optJSONObject(i) ?: continue
             if (v.optString("car_model").isEmpty()) continue
             if (chosen == null) chosen = v
-            if (v.optString("car_model").startsWith("mg", ignoreCase = true)) { chosen = v; break }
+            if (v.optString("car_model").startsWith("mg", ignoreCase = true)) {
+                chosen = v
+                break
+            }
         }
         val v = chosen ?: throw AbrpException("ABRP hesabında araç bulunamadı")
-        val ref = v.optJSONObject("tlm")?.optDouble("calib_ref_cons", Double.NaN)?.takeIf { !it.isNaN() && it > 0 }
-        AbrpVehicle(v.optString("car_model"), ref)
+        val vid = v.optInt("vehicle_id", -1).takeIf { it > 0 }
+        val tlm = v.optJSONObject("tlm")
+        val ref = tlm?.optDouble("calib_ref_cons", Double.NaN)?.takeIf { !it.isNaN() && it > 0 }
+        val soc = tlm?.takeIf { it.has("soc") }?.optDouble("soc", Double.NaN)
+            ?.takeIf { !it.isNaN() && it in 0.0..100.0 }
+        val lat = tlm?.takeIf { it.has("lat") }?.optDouble("lat", Double.NaN)
+            ?.takeIf { !it.isNaN() && it in -90.0..90.0 && it != 0.0 }
+        val lon = tlm?.takeIf { it.has("lon") }?.optDouble("lon", Double.NaN)
+            ?.takeIf { !it.isNaN() && it in -180.0..180.0 && it != 0.0 }
+        val tlmUtc = maxOf(
+            tlm?.optLong("utc", 0L) ?: 0L,
+            v.optLong("tlm_time", 0L),
+            tlm?.optJSONObject("timestamps")?.optLong("lat", 0L) ?: 0L,
+        ).takeIf { it > 0L }
+        AbrpVehicleSnapshot(
+            vehicleId = vid,
+            typeCode = v.optString("car_model"),
+            refConsumption = ref,
+            tlmSocPercent = soc,
+            tlmLat = lat,
+            tlmLon = lon,
+            tlmUtcSeconds = tlmUtc,
+        )
     }
 
-    private val combos = listOf(
-        Triple("/2/plan", 0, true), Triple("/2/plan", 0, false), Triple("/2/plan", 1, false),
-        Triple("/2/abrp/plan", 0, false), Triple("/2/abrp/plan", 1, false),
+    private data class PlanAttempt(
+        val path: String,
+        val useVehicleId: Boolean,
+        val withSession: Boolean,
+        val withWeatherAndTraffic: Boolean,
+        val includeRefCons: Boolean,
     )
 
-    private fun body(vehicle: AbrpVehicle, socPercent: Double, lat: Double, lon: Double, dest: AbrpTarget, level: Int): String {
-        fun point(la: Double, lo: Double, name: String?) = JSONObject()
-            .put("location", JSONObject().put("type", "COORDINATES").put("lat", la).put("long", lo))
-            .apply { if (name != null) put("name", name) }
+    private fun buildPlanBody(
+        vehicle: AbrpVehicleSnapshot,
+        socPercent: Double,
+        lat: Double,
+        lon: Double,
+        dest: AbrpTarget,
+        attempt: PlanAttempt,
+    ): String {
+        val startPoint = JSONObject()
+            .put("location", JSONObject().put("type", "COORDINATES").put("lat", lat).put("long", lon))
+            .put("name", "Start")
+
+        val endLocation = if (dest.hasCoordinates) {
+            JSONObject().put("type", "COORDINATES").put("lat", dest.lat).put("long", dest.lon)
+        } else {
+            val addr = dest.address?.takeIf { it.isNotBlank() }
+                ?: dest.name?.takeIf { it.isNotBlank() }
+                ?: throw AbrpException("Hedef adresi boş")
+            JSONObject().put("type", "ADDRESS").put("value", addr)
+        }
+        val endPoint = JSONObject().put("location", endLocation)
+            .apply { dest.name?.takeIf { it.isNotBlank() }?.let { put("name", it) } }
+
+        val identifier = if (attempt.useVehicleId && vehicle.vehicleId != null) {
+            JSONObject().put("type", "VEHICLE_ID").put("value", vehicle.vehicleId)
+        } else {
+            JSONObject().put("type", "TYPECODE").put("value", vehicle.typeCode)
+        }
         val veh = JSONObject()
-            .put("identifier", JSONObject().put("type", "TYPECODE").put("value", vehicle.typeCode))
+            .put("identifier", identifier)
             .put("currentSocFrac", (socPercent / 100.0).coerceIn(0.01, 1.0))
-        val root = JSONObject()
-            .put("destinations", JSONArray().put(point(lat, lon, "Start")).put(point(dest.lat, dest.lon, dest.name ?: "Hedef")))
-            .put("vehicle", veh)
-        if (level == 0) {
+        if (attempt.includeRefCons && !attempt.useVehicleId) {
             vehicle.refConsumption?.let { veh.put("referenceConsumption", it) }
+        }
+
+        val root = JSONObject()
+            .put("destinations", JSONArray().put(startPoint).put(endPoint))
+            .put("vehicle", veh)
+            .put(
+                "charging",
+                JSONObject()
+                    .put("minimumDestinationSocFrac", 0.01)
+                    .put("minimumChargerArrivalSocFrac", 0.05),
+            )
+        if (attempt.withWeatherAndTraffic) {
+            root.put("weather", JSONObject().put("type", "REAL_TIME"))
+            root.put("traffic", "REAL_TIME")
+        } else {
             root.put("weather", JSONObject().put("type", "REAL_TIME"))
         }
         return root.toString()
     }
 
-    fun plan(accessToken: String, vehicle: AbrpVehicle, socPercent: Double, lat: Double, lon: Double, dest: AbrpTarget): AbrpPlanResult =
-        withKeyRetry {
-            var last: AbrpException? = null
-            val order = (listOf(workingCombo) + combos.indices.filter { it != workingCombo })
-            for (idx in order) {
-                val (path, level, withSession) = combos[idx]
-                try {
-                    val r = AbrpHttp.request(
-                        "POST", "$BASE$path", headers(if (withSession) accessToken else null),
-                        body(vehicle, socPercent, lat, lon, dest, level),
-                    )
-                    if (r.code in 200..299) {
-                        val parsed = parsePlan(r.body)
-                        if (parsed != null) { workingCombo = idx; return@withKeyRetry parsed }
-                        last = AbrpException("ABRP plan yanıtı çözülemedi")
-                    } else {
-                        Log.w(TAG, "plan $path level=$level session=$withSession -> ${r.code} ${r.body.take(200)}")
-                        last = AbrpException("ABRP plan hatası (${r.code})", r.code)
-                        if (r.code == 429) throw AbrpException("ABRP istek sınırı (429)", 429)
-                    }
-                } catch (e: AbrpException) {
-                    throw e
-                } catch (e: Exception) {
-                    last = AbrpException("ABRP bağlantı hatası: ${e.javaClass.simpleName}")
-                    break
-                }
+    fun plan(
+        accessToken: String?,
+        vehicle: AbrpVehicleSnapshot,
+        socPercent: Double,
+        lat: Double,
+        lon: Double,
+        dest: AbrpTarget,
+    ): AbrpPlanResult = withKeyRetry {
+        val attempts = buildList {
+            if (!accessToken.isNullOrBlank() && vehicle.vehicleId != null) {
+                add(PlanAttempt("/2/abrp/plan", useVehicleId = true, withSession = true, withWeatherAndTraffic = true, includeRefCons = false))
+                add(PlanAttempt("/2/abrp/plan", useVehicleId = true, withSession = true, withWeatherAndTraffic = false, includeRefCons = false))
             }
-            throw last ?: AbrpException("ABRP plan başarısız")
+            if (!accessToken.isNullOrBlank()) {
+                add(PlanAttempt("/2/abrp/plan", useVehicleId = false, withSession = true, withWeatherAndTraffic = true, includeRefCons = true))
+            }
+            add(PlanAttempt("/2/abrp/plan", useVehicleId = false, withSession = false, withWeatherAndTraffic = true, includeRefCons = true))
+            add(PlanAttempt("/2/abrp/plan", useVehicleId = false, withSession = false, withWeatherAndTraffic = false, includeRefCons = false))
+            add(PlanAttempt("/2/plan", useVehicleId = false, withSession = false, withWeatherAndTraffic = false, includeRefCons = true))
+            add(PlanAttempt("/2/plan", useVehicleId = false, withSession = false, withWeatherAndTraffic = false, includeRefCons = false))
         }
 
-    internal fun parsePlan(text: String): AbrpPlanResult? {
+        var last: AbrpException? = null
+        for (attempt in attempts) {
+            try {
+                val r = AbrpHttp.request(
+                    "POST",
+                    "$BASE${attempt.path}",
+                    headers(if (attempt.withSession) accessToken else null),
+                    buildPlanBody(vehicle, socPercent, lat, lon, dest, attempt),
+                )
+                if (r.code in 200..299) {
+                    val parsed = parsePlan(r.body, socPercent)
+                    if (parsed != null) return@withKeyRetry parsed
+                    last = AbrpException("ABRP plan yanıtı çözülemedi")
+                } else {
+                    Log.w(
+                        TAG,
+                        "plan ${attempt.path} vid=${attempt.useVehicleId} sess=${attempt.withSession} " +
+                            "wt=${attempt.withWeatherAndTraffic} -> ${r.code} ${r.body.take(200)}",
+                    )
+                    last = AbrpException("ABRP plan hatası (${r.code})", r.code)
+                    if (r.code == 429) throw AbrpException("ABRP istek sınırı (429)", 429)
+                }
+            } catch (e: AbrpException) {
+                throw e
+            } catch (e: Exception) {
+                last = AbrpException("ABRP bağlantı hatası: ${e.javaClass.simpleName}")
+                break
+            }
+        }
+        throw last ?: AbrpException("ABRP plan başarısız")
+    }
+
+    internal fun parsePlan(text: String, startSocPercent: Double): AbrpPlanResult? {
         val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
         val routes = root.optJSONArray("routes") ?: return null
         var best: JSONObject? = null
         for (i in 0 until routes.length()) {
             val r = routes.optJSONObject(i) ?: continue
-            if (best == null || (r.has("score") && best.has("score") && r.optDouble("score") < best.optDouble("score"))) best = r
+            if (best == null || (r.has("score") && best.has("score") && r.optDouble("score") < best.optDouble("score"))) {
+                best = r
+            }
         }
         val legs = best?.optJSONArray("legs") ?: return null
         if (legs.length() == 0) return null
+
         var stops = 0
         var below = false
+        fun scanTags(arr: JSONArray?) {
+            if (arr == null) return
+            for (t in 0 until arr.length()) {
+                if (arr.optString(t) == "ARRIVAL_SOC_BELOW_ZERO") below = true
+            }
+        }
+        scanTags(best.optJSONArray("legTags"))
+        scanTags(best.optJSONArray("tags"))
         for (i in 0 until legs.length()) {
             val leg = legs.optJSONObject(i) ?: continue
             if (leg.optJSONObject("origin")?.optString("type") == "ADDED_CHARGER") stops++
-            val tags = leg.optJSONArray("legTags")
-            if (tags != null) for (t in 0 until tags.length()) if (tags.optString(t) == "ARRIVAL_SOC_BELOW_ZERO") below = true
+            scanTags(leg.optJSONArray("legTags"))
+            scanTags(leg.optJSONArray("tags"))
         }
+
         val last = legs.optJSONObject(legs.length() - 1) ?: return null
-        val frac = last.optJSONObject("destination")?.takeIf { it.has("arrivalSocFrac") }?.optDouble("arrivalSocFrac")
-            ?: last.optJSONObject("origin")?.takeIf { it.has("arrivalSocFrac") }?.optDouble("arrivalSocFrac")
+        val targetOrigin = last.optJSONObject("destination")?.takeIf { it.has("arrivalSocFrac") }
+            ?: last.optJSONObject("origin")?.takeIf { it.has("arrivalSocFrac") }
             ?: return null
+        val frac = targetOrigin.optDouble("arrivalSocFrac", Double.NaN)
         if (frac.isNaN()) return null
-        return AbrpPlanResult(frac * 100.0, stops, below || frac < 0)
+        val finalPct = frac * 100.0
+
+        val consumedSoc = best.optJSONObject("summary")
+            ?.takeIf { it.has("consumedSoc") }
+            ?.optDouble("consumedSoc", Double.NaN)
+            ?.takeIf { !it.isNaN() }
+        val directPct = if (stops > 0 && consumedSoc != null) {
+            startSocPercent - consumedSoc
+        } else {
+            finalPct
+        }
+
+        val resolvedLat = targetOrigin.takeIf { it.has("lat") }?.optDouble("lat", Double.NaN)
+            ?.takeIf { !it.isNaN() && it in -90.0..90.0 && it != 0.0 }
+        val resolvedLon = targetOrigin.takeIf { it.has("long") }?.optDouble("long", Double.NaN)
+            ?.takeIf { !it.isNaN() && it in -180.0..180.0 && it != 0.0 }
+        val resolvedName = targetOrigin.optString("name", "").trim()
+            .takeIf { it.isNotEmpty() && !it.equals("Hedef", ignoreCase = true) }
+
+        return AbrpPlanResult(
+            finalArrivalPercent = finalPct,
+            directNoChargePercent = directPct,
+            chargeStops = stops,
+            belowZero = below || frac < 0.0,
+            resolvedLat = resolvedLat,
+            resolvedLon = resolvedLon,
+            resolvedName = resolvedName,
+        )
     }
 }

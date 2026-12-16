@@ -279,7 +279,8 @@ class CarPlayHostActivity : ComponentActivity() {
     private var mg4ClusterOverlay: Mg4ClusterOverlay? = null
     private var arrivalBadge: TextView? = null
     private var arrivalListener: com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.Listener? = null
-    private var lastArrivalText: String? = null
+    private var lastArrivalState: com.shilapi.xcertplay.vehicle.abrp.AbrpArrivalState? = null
+    private var lastArrivalClusterText: String? = null
     private var clusterSurface: Surface? = null
     private var clusterMonitor: DiLink51ClusterMonitor? = null
     private var detectedCluster = ClusterActivityState.Snapshot(null, false)
@@ -458,6 +459,9 @@ class CarPlayHostActivity : ComponentActivity() {
             "Host started; MFI target=${mfiTargetLabel(mfiTarget)}; " +
                 "transport=${if (wirelessEnabled) "wireless" else "wired"}",
         )
+        if (com.shilapi.xcertplay.vehicle.VehicleIntegration.isMg4(applicationContext)) {
+            com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.sync(applicationContext)
+        }
         callAndAudioMonitor = Mg4CallAndAudioMonitor(
             context = applicationContext,
             isSessionActive = { CarPlayBackgroundSession.active && !shuttingDown.get() },
@@ -716,7 +720,7 @@ class CarPlayHostActivity : ComponentActivity() {
         if (overlay.show()) {
             mg4ClusterOverlay = overlay
             overlay.setStreamActive(SCREEN_TYPE_ALT in activeScreenStreamTypes)
-            overlay.updateArrivalSoc(lastArrivalText)
+            overlay.updateArrivalSoc(lastArrivalClusterText)
             appendLog("MG4 cluster map: overlay shown on display=${display.displayId}")
         } else {
             overlay.dismiss()
@@ -881,6 +885,7 @@ class CarPlayHostActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun buildContentView(): View {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(12, 17, 27)) }
         val video = TextureView(this).apply {
@@ -941,26 +946,115 @@ class CarPlayHostActivity : ComponentActivity() {
         stageStatusView = stage
         connectionPanel = panel
         val badge = TextView(this).apply {
-            textSize = 22f; setTextColor(Color.WHITE); visibility = View.GONE
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            visibility = View.GONE
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setPadding(dp(14), dp(6), dp(14), dp(6))
-            background = GradientDrawable().apply { setColor(Color.argb(200, 12, 17, 27)); cornerRadius = dp(18).toFloat() }
-            isClickable = false
+            background = GradientDrawable().apply {
+                setColor(Color.argb(210, 12, 17, 27))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.argb(90, 166, 200, 255))
+            }
+            isClickable = true
         }
-        root.addView(badge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(10); marginEnd = dp(10)
-        })
+        val savedX = com.shilapi.xcertplay.vehicle.abrp.AbrpArrivalSettings.badgeOffsetX(this)
+        val savedY = com.shilapi.xcertplay.vehicle.abrp.AbrpArrivalSettings.badgeOffsetY(this)
+        val badgeParams = if (savedX != null && savedY != null) {
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                leftMargin = savedX.coerceAtLeast(0)
+                topMargin = savedY.coerceAtLeast(0)
+            }
+        } else {
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(10)
+                marginEnd = dp(10)
+            }
+        }
+        val touchSlop = android.view.ViewConfiguration.get(this).scaledTouchSlop.toDouble()
+        var downRawX = 0f
+        var downRawY = 0f
+        var startLeft = 0
+        var startTop = 0
+        var dragging = false
+        var longPressed = false
+        val longPressClear = Runnable {
+            longPressed = true
+            com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.setDestination(this@CarPlayHostActivity, null)
+            Toast.makeText(this@CarPlayHostActivity, getString(R.string.abrp_destination_cleared), Toast.LENGTH_SHORT).show()
+        }
+        badge.setOnTouchListener { v, event ->
+            val lp = v.layoutParams as? FrameLayout.LayoutParams ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startLeft = v.left
+                    startTop = v.top
+                    dragging = false
+                    longPressed = false
+                    if (lp.gravity != (Gravity.TOP or Gravity.START)) {
+                        lp.gravity = Gravity.TOP or Gravity.START
+                        lp.marginEnd = 0
+                        lp.leftMargin = startLeft
+                        lp.topMargin = startTop
+                        v.layoutParams = lp
+                    }
+                    mainHandler.removeCallbacks(longPressClear)
+                    mainHandler.postDelayed(longPressClear, 600L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!dragging && kotlin.math.hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
+                        dragging = true
+                        mainHandler.removeCallbacks(longPressClear)
+                    }
+                    if (dragging) {
+                        val maxX = (root.width - v.width).coerceAtLeast(0)
+                        val maxY = (root.height - v.height).coerceAtLeast(0)
+                        lp.leftMargin = (startLeft + dx.toInt()).coerceIn(0, maxX)
+                        lp.topMargin = (startTop + dy.toInt()).coerceIn(0, maxY)
+                        v.layoutParams = lp
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    mainHandler.removeCallbacks(longPressClear)
+                    if (dragging) {
+                        com.shilapi.xcertplay.vehicle.abrp.AbrpArrivalSettings.setBadgeOffset(
+                            this@CarPlayHostActivity,
+                            lp.leftMargin,
+                            lp.topMargin,
+                        )
+                    } else if (!longPressed) {
+                        v.performClick()
+                        val st = lastArrivalState
+                        val label = st?.destinationName ?: getString(R.string.abrp_default_dest_label)
+                        val cur = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.badgeText(st).orEmpty()
+                        com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.refreshNow()
+                        Toast.makeText(
+                            this@CarPlayHostActivity,
+                            getString(R.string.abrp_refreshing_toast, "$label $cur".trim()),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressClear)
+                    true
+                }
+                else -> false
+            }
+        }
+        root.addView(badge, badgeParams)
         arrivalBadge = badge
         arrivalListener?.let { com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.removeListener(it) }
         val listener = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.Listener { st ->
-            val text = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.badgeText(st)
-            lastArrivalText = text
-            arrivalBadge?.let { b ->
-                if (text == null) b.visibility = View.GONE else { b.text = text; b.visibility = View.VISIBLE }
-                val warn = st != null && (st.belowZero || st.arrivalPercent < 0)
-                b.setTextColor(if (warn) Color.rgb(255, 120, 110) else Color.WHITE)
-            }
-            mg4ClusterOverlay?.updateArrivalSoc(text)
+            lastArrivalState = st
+            updateArrivalBadgeView()
         }
         arrivalListener = listener
         com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.addListener(listener)
@@ -3258,6 +3352,10 @@ class CarPlayHostActivity : ComponentActivity() {
         }
         snapshot.controller.routeListener = { summary ->
             mg4ClusterOverlay?.updateRouteSummary(summary)
+            com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.onCarPlayRouteChanged(
+                applicationContext,
+                summary?.hasEta == true,
+            )
         }
         snapshot.sink.setScreenStreamActiveChangedListener { type, active ->
             onScreenStreamStateChanged(restartGeneration, type, active)
@@ -3359,6 +3457,10 @@ class CarPlayHostActivity : ComponentActivity() {
         }
         next.routeListener = { summary ->
             mg4ClusterOverlay?.updateRouteSummary(summary)
+            com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.onCarPlayRouteChanged(
+                applicationContext,
+                summary?.hasEta == true,
+            )
         }
         armStartupWatchdog()
         CarPlayMediaKeys.attach(this, next)
@@ -3872,6 +3974,30 @@ class CarPlayHostActivity : ComponentActivity() {
     private fun updateDebugOverlays() {
         statusScrollView?.visibility = View.GONE
         connectionPanel?.visibility = if (activeScreenStreamTypes.isEmpty()) View.VISIBLE else View.GONE
+        updateArrivalBadgeView()
+    }
+
+    private fun updateArrivalBadgeView() {
+        val st = lastArrivalState
+        val badgeText = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.badgeText(st)
+        val clusterText = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.clusterText(st)
+        lastArrivalClusterText = clusterText
+        mg4ClusterOverlay?.updateArrivalSoc(clusterText)
+        val b = arrivalBadge ?: return
+        val canShow = badgeText != null && SCREEN_TYPE_MAIN in activeScreenStreamTypes && !menuOpen
+        if (!canShow || st == null) {
+            b.visibility = View.GONE
+            return
+        }
+        b.text = badgeText
+        b.setTextColor(
+            when {
+                st.belowZero || st.chargeStops > 0 || st.arrivalPercent < 10 -> Color.rgb(255, 115, 105)
+                st.arrivalPercent < 20 -> Color.rgb(255, 209, 102)
+                else -> Color.rgb(158, 240, 186)
+            },
+        )
+        b.visibility = View.VISIBLE
     }
 
     private fun friendlyStage(message: String): String = when {

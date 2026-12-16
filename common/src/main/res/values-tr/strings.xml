@@ -526,12 +526,19 @@
     <string name="abrp_link_account">ABRP hesabını bağla</string>
     <string name="abrp_relink_account">ABRP hesabını yeniden bağla</string>
     <string name="abrp_linked">ABRP hesabı bağlı</string>
-    <string name="abrp_not_linked">ABRP hesabı bağlı değil</string>
+    <string name="abrp_not_linked">ABRP hesabı bağlı değil (varsayılan MG4 profiliyle hazır)</string>
     <string name="abrp_destination">Hedef: %1$s</string>
     <string name="abrp_server_url">Paylaşım adresi:</string>
     <string name="abrp_clear_destination">Hedefi temizle</string>
     <string name="abrp_link_wait">ABRP girişi hazırlanıyor…</string>
     <string name="abrp_link_scan">Bu QR kodu ABRP\'ye giriş yapmış iPhone\'unuzla okutun (veya aşağıdaki linki iPhone\'da açın) ve onaylayın.</string>
     <string name="abrp_link_failed">ABRP bağlantısı başarısız: %1$s</string>
+    <string name="abrp_shortcut_setup">iPhone kestirme kurulumu (QR)</string>
+    <string name="abrp_shortcut_setup_scan">iPhone\'unuz aracın Wi-Fi\'ına bağlıyken bu QR kodu kameranızla okutun veya adresi Safari\'de açın; Kestirme kurulumu ve test sayfası açılır (Yandex, Google ve Apple Haritalar uyumlu).</string>
+    <string name="abrp_destination_cleared">ABRP hedefi temizlendi</string>
+    <string name="abrp_default_dest_label">Hedef</string>
+    <string name="abrp_refreshing_toast">%1$s (güncelleniyor…)</string>
+    <string name="abrp_copy_url">Paylaşım adresini kopyala</string>
+    <string name="abrp_url_copied">Paylaşım adresi kopyalandı</string>
 </resources>
 

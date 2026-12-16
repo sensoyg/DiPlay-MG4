@@ -26,6 +26,7 @@ object VehicleIntegration {
                 com.shilapi.xcertplay.hud.BydOutputSettings.enableBatteryToIphoneByDefault(context)
                 com.shilapi.xcertplay.hud.BydOutputSettings.enableWheelSpeedToIphoneByDefault(context)
                 Mg4Vehicle.start(context)
+                com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.sync(context)
             } else {
                 BydNavigationOutputs.onAppOpened(context)
             }

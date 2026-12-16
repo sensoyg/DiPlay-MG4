@@ -519,11 +519,18 @@
     <string name="abrp_link_account">Link ABRP account</string>
     <string name="abrp_relink_account">Re-link ABRP account</string>
     <string name="abrp_linked">ABRP account linked</string>
-    <string name="abrp_not_linked">ABRP account not linked</string>
+    <string name="abrp_not_linked">ABRP account not linked (ready with default MG4 profile)</string>
     <string name="abrp_destination">Destination: %1$s</string>
     <string name="abrp_server_url">Share address:</string>
     <string name="abrp_clear_destination">Clear destination</string>
     <string name="abrp_link_wait">Preparing ABRP sign-in…</string>
     <string name="abrp_link_scan">Scan this QR code with your iPhone (signed in to ABRP) or open the link below on it, then approve.</string>
     <string name="abrp_link_failed">ABRP link failed: %1$s</string>
+    <string name="abrp_shortcut_setup">iPhone shortcut setup (QR)</string>
+    <string name="abrp_shortcut_setup_scan">While your iPhone is connected to the car Wi-Fi, scan this QR code with your iPhone camera or open the link in Safari for one-tap Shortcut setup and live testing (Yandex, Google &amp; Apple Maps).</string>
+    <string name="abrp_destination_cleared">ABRP destination cleared</string>
+    <string name="abrp_default_dest_label">Destination</string>
+    <string name="abrp_refreshing_toast">%1$s (updating…)</string>
+    <string name="abrp_copy_url">Copy share address</string>
+    <string name="abrp_url_copied">Share address copied</string>
 </resources>
