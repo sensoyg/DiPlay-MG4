@@ -708,6 +708,7 @@ class CarPlayHostActivity : ComponentActivity() {
     private fun ensureMg4ClusterOverlay() {
         if (mg4ClusterOverlay != null) {
             mg4ClusterOverlay?.setStreamActive(SCREEN_TYPE_ALT in activeScreenStreamTypes)
+            mg4ClusterOverlay?.outputSurface?.let(::onClusterSurface)
             return
         }
         val display = Mg4ClusterOverlay.findDisplay(this) ?: run {
@@ -3865,7 +3866,7 @@ class CarPlayHostActivity : ComponentActivity() {
 
     private fun attachSurface(surface: Surface) {
         sink?.setSurface(SCREEN_TYPE_MAIN, surface)
-        if (AirPlayPersistence.loadClusterMapEnabled(this)) {
+        if (isMg4ClusterMapActive() || AirPlayPersistence.loadClusterMapEnabled(this)) {
             clusterSurface?.let { sink?.setSurface(SCREEN_TYPE_ALT, it) }
         } else {
             sink?.setSurface(SCREEN_TYPE_ALT, surface)
