@@ -166,10 +166,11 @@ internal class Mg4ClusterOverlay(
         }
         val etaLabel = TextView(displayContext).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(12, 4, 12, 4)
+            maxWidth = (place.side - 12).coerceAtLeast(120)
+            setPadding(10, 4, 10, 4)
             background = GradientDrawable().apply {
                 setColor(Color.argb(210, 12, 18, 26))
                 cornerRadius = 14f
@@ -252,16 +253,18 @@ internal class Mg4ClusterOverlay(
     }
 
     @Volatile private var arrivalText: String? = null
+    @Volatile private var fallbackRoute: CarPlayRouteSummary? = null
 
-    /** ABRP-computed arrival charge, shown next to the ETA in the cluster pill. */
-    fun updateArrivalSoc(text: String?) {
+    /** ABRP-computed arrival charge (and optional ABRP ETA fallback), shown in the cluster pill. */
+    fun updateArrivalSoc(text: String?, fallbackSummary: CarPlayRouteSummary? = null) {
         arrivalText = text
+        fallbackRoute = fallbackSummary
         mainHandler.post { updateEtaView() }
     }
 
     private fun updateEtaView() {
         val view = etaView ?: return
-        val eta = formatEtaText(currentRoute, System.currentTimeMillis())
+        val eta = formatEtaText(currentRoute ?: fallbackRoute, System.currentTimeMillis())
         val arrival = arrivalText
         val text = when {
             eta != null && arrival != null -> "$eta · $arrival"

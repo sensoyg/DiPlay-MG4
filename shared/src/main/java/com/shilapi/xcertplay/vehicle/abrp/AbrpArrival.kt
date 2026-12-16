@@ -27,6 +27,9 @@ data class AbrpArrivalState(
     val belowZero: Boolean,
     val destinationName: String?,
     val atElapsed: Long,
+    val durationSec: Long? = null,
+    val distanceMeters: Long? = null,
+    val atWallMs: Long = System.currentTimeMillis(),
 )
 
 /**
@@ -340,6 +343,9 @@ object AbrpArrival {
                     belowZero = r.belowZero,
                     destinationName = dest.name ?: r.resolvedName,
                     atElapsed = SystemClock.elapsedRealtime(),
+                    durationSec = r.durationSec,
+                    distanceMeters = r.distanceMeters,
+                    atWallMs = System.currentTimeMillis(),
                 ),
             )
         } catch (e: AbrpException) {
@@ -440,5 +446,16 @@ object AbrpArrival {
             s.chargeStops > 0 -> "⚡%${s.directPercent}(+${s.chargeStops}⚡)"
             else -> "⚡%${s.arrivalPercent}"
         }
+    }
+
+    fun fallbackRouteSummary(s: AbrpArrivalState?): com.shilapi.xcertplay.hud.CarPlayRouteSummary? {
+        s ?: return null
+        val dur = s.durationSec?.takeIf { it > 0L } ?: return null
+        val arrivalEpoch = (s.atWallMs / 1_000L) + dur
+        return com.shilapi.xcertplay.hud.CarPlayRouteSummary(
+            arrivalEpochSeconds = arrivalEpoch,
+            remainingSeconds = dur,
+            remainingMeters = s.distanceMeters,
+        )
     }
 }

@@ -720,7 +720,11 @@ class CarPlayHostActivity : ComponentActivity() {
         if (overlay.show()) {
             mg4ClusterOverlay = overlay
             overlay.setStreamActive(SCREEN_TYPE_ALT in activeScreenStreamTypes)
-            overlay.updateArrivalSoc(lastArrivalClusterText)
+            overlay.updateRouteSummary(controller?.currentRouteSummary())
+            overlay.updateArrivalSoc(
+                lastArrivalClusterText,
+                com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.fallbackRouteSummary(lastArrivalState),
+            )
             appendLog("MG4 cluster map: overlay shown on display=${display.displayId}")
         } else {
             overlay.dismiss()
@@ -3357,6 +3361,7 @@ class CarPlayHostActivity : ComponentActivity() {
                 summary?.hasEta == true,
             )
         }
+        mg4ClusterOverlay?.updateRouteSummary(snapshot.controller.currentRouteSummary())
         snapshot.sink.setScreenStreamActiveChangedListener { type, active ->
             onScreenStreamStateChanged(restartGeneration, type, active)
         }
@@ -3982,7 +3987,10 @@ class CarPlayHostActivity : ComponentActivity() {
         val badgeText = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.badgeText(st)
         val clusterText = com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.clusterText(st)
         lastArrivalClusterText = clusterText
-        mg4ClusterOverlay?.updateArrivalSoc(clusterText)
+        mg4ClusterOverlay?.updateArrivalSoc(
+            clusterText,
+            com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.fallbackRouteSummary(st),
+        )
         val b = arrivalBadge ?: return
         val canShow = badgeText != null && SCREEN_TYPE_MAIN in activeScreenStreamTypes && !menuOpen
         if (!canShow || st == null) {

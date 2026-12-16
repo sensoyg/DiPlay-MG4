@@ -218,6 +218,9 @@ class CarPlayController(
     /** Told when the iPhone updates active route ETA/distance; may run on any thread. */
     @Volatile var routeListener: ((com.shilapi.xcertplay.hud.CarPlayRouteSummary?) -> Unit)? = null
 
+    fun currentRouteSummary(): com.shilapi.xcertplay.hud.CarPlayRouteSummary? =
+        synchronized(routeEta) { routeEta.current }
+
     /** Video in car; set before [start] to offer it to the iPhone (with AirPlayConfig.videoInCar). */
     @Volatile var videoListener: CarPlayVideoListener? = null
     @Volatile private var videoGate: VideoInCarGate? = null

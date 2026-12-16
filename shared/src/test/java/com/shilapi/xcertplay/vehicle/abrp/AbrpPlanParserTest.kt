@@ -22,7 +22,7 @@ class AbrpPlanParserTest {
                   "score": 3114,
                   "tags": [],
                   "legTags": [],
-                  "summary": { "consumedSoc": 14, "distanceM": 46587 },
+                  "summary": { "consumedSoc": 14, "distanceM": 46587, "durationSec": 3114 },
                   "legs": [
                     {
                       "origin": { "type": "DESTINATION", "name": "Start", "arrivalSocFrac": 0.75 }
@@ -50,6 +50,8 @@ class AbrpPlanParserTest {
         assertEquals(40.91156, res.resolvedLat!!, 1e-5)
         assertEquals(29.31336, res.resolvedLon!!, 1e-5)
         assertEquals("Istanbul Sabiha Gökçen Havalimani", res.resolvedName)
+        assertEquals(3114L, res.durationSec)
+        assertEquals(46587L, res.distanceMeters)
 
         val state = AbrpArrivalState(
             arrivalPercent = res.finalArrivalPercent.roundToInt(),
@@ -58,9 +60,34 @@ class AbrpPlanParserTest {
             belowZero = res.belowZero,
             destinationName = res.resolvedName,
             atElapsed = 1L,
+            durationSec = res.durationSec,
+            distanceMeters = res.distanceMeters,
+            atWallMs = 1_700_000_000_000L,
         )
         assertEquals("⚡ %61", AbrpArrival.badgeText(state))
         assertEquals("⚡%61", AbrpArrival.clusterText(state))
+        val fallback = AbrpArrival.fallbackRouteSummary(state)
+        assertNotNull(fallback)
+        assertTrue(fallback!!.hasEta)
+        assertEquals(3114L, fallback.remainingSeconds)
+        assertEquals(46587L, fallback.remainingMeters)
+        assertEquals(1_700_003_114L, fallback.arrivalEpochSeconds)
+
+        // Verify CarPlayRouteEtaTracker parses 0x5201 ETA/distance even without maneuver list entries.
+        val frame = com.shilapi.xcertplay.iap2.message.Iap2Messages.buildRaw(
+            com.shilapi.xcertplay.hud.BydHudRouteState.ROUTE_GUIDANCE_UPDATE,
+        ) {
+            u8(0x01, 1)
+            u64(0x05, 1_700_003_114L)
+            u64(0x06, 3114L)
+            u32(0x07, 46587L)
+        }
+        val tracker = com.shilapi.xcertplay.hud.CarPlayRouteEtaTracker()
+        val (changed, summary) = tracker.accept(frame)
+        assertTrue(changed)
+        assertNotNull(summary)
+        assertEquals(46587L, summary!!.remainingMeters)
+        assertEquals(3114L, summary.remainingSeconds)
     }
 
     @Test

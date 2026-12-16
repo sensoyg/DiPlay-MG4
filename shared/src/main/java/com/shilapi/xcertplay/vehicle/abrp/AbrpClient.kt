@@ -162,6 +162,8 @@ data class AbrpPlanResult(
     val resolvedLat: Double? = null,
     val resolvedLon: Double? = null,
     val resolvedName: String? = null,
+    val durationSec: Long? = null,
+    val distanceMeters: Long? = null,
 )
 
 object AbrpApi {
@@ -427,10 +429,19 @@ object AbrpApi {
         if (frac.isNaN()) return null
         val finalPct = frac * 100.0
 
-        val consumedSoc = best.optJSONObject("summary")
+        val summary = best.optJSONObject("summary")
+        val consumedSoc = summary
             ?.takeIf { it.has("consumedSoc") }
             ?.optDouble("consumedSoc", Double.NaN)
             ?.takeIf { !it.isNaN() }
+        val durationSec = summary?.takeIf { it.has("durationSec") }?.optLong("durationSec", -1L)
+            ?.takeIf { it > 0L }
+            ?: summary?.takeIf { it.has("driveDurationSec") }?.optLong("driveDurationSec", -1L)
+                ?.takeIf { it > 0L }
+        val distanceMeters = summary?.takeIf { it.has("distanceM") }?.optLong("distanceM", -1L)
+            ?.takeIf { it > 0L }
+            ?: summary?.takeIf { it.has("driveDistanceM") }?.optLong("driveDistanceM", -1L)
+                ?.takeIf { it > 0L }
         val directPct = if (stops > 0 && consumedSoc != null) {
             startSocPercent - consumedSoc
         } else {
@@ -452,6 +463,8 @@ object AbrpApi {
             resolvedLat = resolvedLat,
             resolvedLon = resolvedLon,
             resolvedName = resolvedName,
+            durationSec = durationSec,
+            distanceMeters = distanceMeters,
         )
     }
 }
