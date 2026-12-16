@@ -42,7 +42,8 @@ object AbrpArrival {
     private const val REFRESH_MILLIS = 90_000L
     private const val STALE_MILLIS = 15 * 60_000L
     private const val DESTINATION_TTL_MILLIS = 12 * 3_600_000L
-    private const val ARRIVED_METERS = 200f
+    private const val ARRIVED_METERS = 50f
+    private const val ROUTE_ENDED_GRACE_MILLIS = 120_000L
     private const val TLM_REFRESH_MILLIS = 30_000L
 
     fun interface Listener {
@@ -66,6 +67,7 @@ object AbrpArrival {
     @Volatile private var destinationSetElapsed = 0L
     @Volatile private var maxDistanceObservedMeters = 0f
     @Volatile private var carPlayRouteActiveSinceElapsed = 0L
+    @Volatile private var carPlayRouteEndedAtElapsed = 0L
     @Volatile private var shortcutOrigin: Triple<Double, Double, Long>? = null
     @Volatile private var lastVehicleFetch = 0L
 
@@ -140,6 +142,7 @@ object AbrpArrival {
         lastDestKey = null
         maxDistanceObservedMeters = 0f
         carPlayRouteActiveSinceElapsed = 0L
+        carPlayRouteEndedAtElapsed = 0L
         if (target == null) {
             shortcutOrigin = null
             destinationSetElapsed = 0L
@@ -162,24 +165,24 @@ object AbrpArrival {
         }
     }
 
-    /** Clears the ABRP destination if active CarPlay guidance starts cleanly and then explicitly ends. */
+    /** Clears the ABRP destination if active CarPlay guidance starts cleanly and stays inactive for 2 minutes. */
     fun onCarPlayRouteChanged(context: Context, hasActiveRoute: Boolean) {
         val appCtx = context.applicationContext
         if (AbrpArrivalSettings.destination(appCtx) == null) {
             carPlayRouteActiveSinceElapsed = 0L
+            carPlayRouteEndedAtElapsed = 0L
             return
         }
         val now = SystemClock.elapsedRealtime()
         if (hasActiveRoute) {
+            carPlayRouteEndedAtElapsed = 0L
             if (carPlayRouteActiveSinceElapsed == 0L && now - destinationSetElapsed >= 15_000L) {
                 carPlayRouteActiveSinceElapsed = now
             }
         } else {
             val activeSince = carPlayRouteActiveSinceElapsed
-            carPlayRouteActiveSinceElapsed = 0L
-            if (activeSince > 0L && now - activeSince >= 20_000L) {
-                Log.i(TAG, "CarPlay navigation ended; clearing ABRP destination")
-                setDestination(appCtx, null)
+            if (activeSince > 0L && now - activeSince >= 20_000L && carPlayRouteEndedAtElapsed == 0L) {
+                carPlayRouteEndedAtElapsed = now
             }
         }
     }
@@ -239,6 +242,12 @@ object AbrpArrival {
         Mg4Vehicle.start(c)
 
         val now = SystemClock.elapsedRealtime()
+        val endedAt = carPlayRouteEndedAtElapsed
+        if (endedAt > 0L && now - endedAt >= ROUTE_ENDED_GRACE_MILLIS) {
+            Log.i(TAG, "CarPlay navigation stayed inactive for 2m; clearing ABRP destination")
+            setDestination(c, null)
+            return
+        }
         val s = state
         if (s != null && now - s.atElapsed > STALE_MILLIS) publish(null)
 
