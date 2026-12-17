@@ -300,7 +300,14 @@ class Mg4EnhancementsTest {
             ),
             nowWallMs = 1_700_000_000_000L,
         )
-        assertNotNull(formatted)
-        assertTrue(formatted!!.contains("· 12 km"))
+        assertEquals("10 dk · 12 km", formatted)
+        val hours = Mg4ClusterOverlay.formatEtaText(
+            com.shilapi.xcertplay.hud.CarPlayRouteSummary(
+                remainingSeconds = 5_100L,
+                remainingMeters = 84_000L,
+            ),
+            nowWallMs = 1_700_000_000_000L,
+        )
+        assertEquals("1 sa 25 dk · 84 km", hours)
     }
 }

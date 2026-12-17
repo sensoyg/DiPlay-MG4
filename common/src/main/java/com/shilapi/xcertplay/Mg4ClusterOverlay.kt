@@ -30,8 +30,6 @@ import com.shilapi.xcertplay.airplay.AirPlayInsets
 import com.shilapi.xcertplay.airplay.CarPlayClusterDisplay
 import com.shilapi.xcertplay.hud.CarPlayRouteSummary
 import com.shilapi.xcertplay.vehicle.Mg4SaicSignals
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -387,21 +385,26 @@ internal class Mg4ClusterOverlay(
 
         fun formatEtaText(summary: CarPlayRouteSummary?, nowWallMs: Long): String? {
             if (summary == null || !summary.hasEta) return null
-            val etaMs = when {
-                summary.arrivalEpochSeconds != null && summary.arrivalEpochSeconds!! > 0L ->
-                    summary.arrivalEpochSeconds!! * 1_000L
+            val remSec = when {
                 summary.remainingSeconds != null && summary.remainingSeconds!! > 0L ->
-                    nowWallMs + summary.remainingSeconds!! * 1_000L
+                    summary.remainingSeconds!!
+                summary.arrivalEpochSeconds != null && summary.arrivalEpochSeconds!! > 0L ->
+                    ((summary.arrivalEpochSeconds!! * 1_000L - nowWallMs) / 1_000L).coerceAtLeast(0L)
                 else -> return null
             }
-            val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(etaMs))
-            val meters = summary.remainingMeters?.takeIf { it > 0L } ?: return timeStr
+            val totalMin = if (remSec == 0L) 0L else ((remSec + 30L) / 60L).coerceAtLeast(1L)
+            val durStr = when {
+                totalMin < 60L -> "$totalMin dk"
+                totalMin % 60L == 0L -> "${totalMin / 60L} sa"
+                else -> "${totalMin / 60L} sa ${totalMin % 60L} dk"
+            }
+            val meters = summary.remainingMeters?.takeIf { it > 0L } ?: return durStr
             val distStr = when {
                 meters < 1_000L -> "$meters m"
                 meters < 10_000L -> String.format(Locale.US, "%.1f km", meters / 1_000.0)
                 else -> "${(meters / 1_000.0).roundToInt()} km"
             }
-            return "$timeStr · $distStr"
+            return "$durStr · $distStr"
         }
 
         private fun displayType(display: Display): Int? = runCatching {
