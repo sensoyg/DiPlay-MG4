@@ -365,10 +365,10 @@ class Mg4EnhancementsTest {
     }
 
     @Test
-    fun mg4ControlBridgeBuildsExpectedHvacIntent() {
-        val intent = Mg4ControlBridge.buildHvacPopupIntent("com.mg4.control")
-        assertEquals("com.mg4.control.action.EXECUTE", intent.action)
-        assertEquals("com.mg4.control", intent.`package`)
-        assertEquals("HVAC_POPUP", intent.getStringExtra("action"))
+    fun mg4ControlBridgeConstantsMatchExternalApi() {
+        assertEquals("com.mg4.control.action.EXECUTE", Mg4ControlBridge.ACTION_EXECUTE)
+        assertEquals("action", Mg4ControlBridge.EXTRA_ACTION)
+        assertEquals("HVAC_POPUP", Mg4ControlBridge.ACTION_HVAC_POPUP)
+        assertEquals(listOf("com.mg4.control", "com.mg4.control.offline"), Mg4ControlBridge.PACKAGES)
     }
 }
