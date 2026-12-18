@@ -277,6 +277,14 @@ class CarPlayHostActivity : ComponentActivity() {
     private var currentSurfaceTexture: SurfaceTexture? = null
     private var clusterPresentation: ClusterMapPresentation? = null
     private var mg4ClusterOverlay: Mg4ClusterOverlay? = null
+    private val topEdgeHvacGesture by lazy {
+        TopEdgeHvacGesture(
+            tapZonePx = dp(20).toFloat(),
+            swipeZonePx = dp(44).toFloat(),
+            swipeDistancePx = dp(36).toFloat(),
+            tapSlopPx = dp(16).toFloat(),
+        )
+    }
     private var arrivalBadge: TextView? = null
     private var arrivalListener: com.shilapi.xcertplay.vehicle.abrp.AbrpArrival.Listener? = null
     private var lastArrivalState: com.shilapi.xcertplay.vehicle.abrp.AbrpArrivalState? = null
@@ -3920,6 +3928,21 @@ class CarPlayHostActivity : ComponentActivity() {
                 }
             }
             return true
+        }
+
+        if (SCREEN_TYPE_MAIN in activeScreenStreamTypes) {
+            when (topEdgeHvacGesture.onTouch(event.actionMasked, event.pointerCount, event.x, event.y)) {
+                TopEdgeHvacGesture.Result.CONSUME -> return true
+                TopEdgeHvacGesture.Result.TRIGGER_HVAC -> {
+                    controller?.sendTouch(emptyList())
+                    val sent = Mg4ControlBridge.openHvacPopup(this)
+                    appendLog("Top-edge HVAC popup trigger sent=$sent")
+                    return true
+                }
+                TopEdgeHvacGesture.Result.PASS_THROUGH -> Unit
+            }
+        } else {
+            topEdgeHvacGesture.reset()
         }
 
         val contacts = CarPlayTouchMapper.contacts(event, view.width, view.height)

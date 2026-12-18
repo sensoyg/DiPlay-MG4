@@ -310,4 +310,65 @@ class Mg4EnhancementsTest {
         )
         assertEquals("1 sa 25 dk · 84 km", hours)
     }
+
+    @Test
+    fun topEdgeHvacGestureTriggersOnTopTapAndSwipeDown() {
+        val g = TopEdgeHvacGesture(
+            tapZonePx = 20f,
+            swipeZonePx = 44f,
+            swipeDistancePx = 36f,
+            tapSlopPx = 16f,
+        )
+        // Tap in very top strip (y = 10) -> consumed on DOWN, triggers on UP.
+        assertEquals(
+            TopEdgeHvacGesture.Result.CONSUME,
+            g.onTouch(android.view.MotionEvent.ACTION_DOWN, 1, 200f, 10f),
+        )
+        assertEquals(
+            TopEdgeHvacGesture.Result.TRIGGER_HVAC,
+            g.onTouch(android.view.MotionEvent.ACTION_UP, 1, 202f, 12f),
+        )
+
+        // Tap between tapZone..swipeZone (y = 35) -> passes through to CarPlay!
+        assertEquals(
+            TopEdgeHvacGesture.Result.PASS_THROUGH,
+            g.onTouch(android.view.MotionEvent.ACTION_DOWN, 1, 200f, 35f),
+        )
+        assertEquals(
+            TopEdgeHvacGesture.Result.PASS_THROUGH,
+            g.onTouch(android.view.MotionEvent.ACTION_UP, 1, 200f, 35f),
+        )
+
+        // Swipe down starting at y = 35 -> passes through on DOWN, triggers on MOVE >= 36px down.
+        assertEquals(
+            TopEdgeHvacGesture.Result.PASS_THROUGH,
+            g.onTouch(android.view.MotionEvent.ACTION_DOWN, 1, 200f, 35f),
+        )
+        assertEquals(
+            TopEdgeHvacGesture.Result.TRIGGER_HVAC,
+            g.onTouch(android.view.MotionEvent.ACTION_MOVE, 1, 204f, 75f),
+        )
+        assertEquals(
+            TopEdgeHvacGesture.Result.CONSUME,
+            g.onTouch(android.view.MotionEvent.ACTION_UP, 1, 204f, 75f),
+        )
+
+        // Multi-finger gesture resets and passes through (3-finger swipe for DiPlay settings).
+        assertEquals(
+            TopEdgeHvacGesture.Result.CONSUME,
+            g.onTouch(android.view.MotionEvent.ACTION_DOWN, 1, 200f, 10f),
+        )
+        assertEquals(
+            TopEdgeHvacGesture.Result.PASS_THROUGH,
+            g.onTouch(android.view.MotionEvent.ACTION_POINTER_DOWN, 2, 220f, 15f),
+        )
+    }
+
+    @Test
+    fun mg4ControlBridgeBuildsExpectedHvacIntent() {
+        val intent = Mg4ControlBridge.buildHvacPopupIntent("com.mg4.control")
+        assertEquals("com.mg4.control.action.EXECUTE", intent.action)
+        assertEquals("com.mg4.control", intent.`package`)
+        assertEquals("HVAC_POPUP", intent.getStringExtra("action"))
+    }
 }

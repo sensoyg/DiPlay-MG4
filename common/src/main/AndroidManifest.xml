@@ -14,6 +14,10 @@
          to read when `pm install` opens them. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <queries>
+        <package android:name="com.mg4.control" />
+        <package android:name="com.mg4.control.offline" />
+    </queries>
     <application>
         <activity android:name="com.shilapi.xcertplay.DiPlayActivity"
             android:exported="true" android:launchMode="singleTop"
